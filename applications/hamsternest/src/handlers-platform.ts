@@ -257,6 +257,78 @@ export const itemUploadHandler: PluginHandler = async (req, ctx, services) => {
   };
 };
 
+/**
+ * Extension compatibility endpoint: POST /api/inbox/:id/attachments
+ * Attaches a binary file (via FileStorage) to an existing inbox entry's meta.attachments array.
+ */
+export const inboxAttachmentUploadHandler: PluginHandler = async (req, ctx, services) => {
+  if (!services.fileStorage) {
+    throw new NiceProError({
+      code: "UNSUPPORTED_CAPABILITY",
+      message: "FileStorage is not configured for inbox attachments",
+    });
+  }
+  const entryId = req.params?.id;
+  if (!entryId) throw new NiceProError({ code: "VALIDATION_ERROR", message: "Missing inbox entry id" });
+
+  const p = pFor(services);
+  const existing = await services.sql.execute<{ id: string; meta: unknown }>(
+    {
+      sql: `SELECT id, meta FROM inbox WHERE id = ${p(1)} AND deleted_at IS NULL`,
+      params: [{ type: "id", value: entryId }],
+      operationId: "inbox.attachments.check",
+      readOnly: true,
+    },
+    ctx,
+  );
+  if (existing.rows.length === 0) {
+    throw new NiceProError({ code: "NOT_FOUND", message: `Inbox entry "${entryId}" not found` });
+  }
+
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const filename = typeof body.filename === "string" ? body.filename.trim() : "";
+  const contentBase64 = typeof body.contentBase64 === "string" ? body.contentBase64 : "";
+  const contentType = typeof body.contentType === "string" ? body.contentType : "application/octet-stream";
+  if (!filename || filename.includes("..") || filename.includes("/") || filename.includes("\\")) {
+    throw new NiceProError({ code: "VALIDATION_ERROR", message: "Invalid filename" });
+  }
+  if (!contentBase64) {
+    throw new NiceProError({ code: "VALIDATION_ERROR", message: "contentBase64 is required" });
+  }
+
+  const bytes = base64ToBytes(contentBase64);
+  const storageKey = `inbox-${entryId}-${crypto.randomUUID().slice(0, 8)}-${filename}`;
+  const stored = await services.fileStorage.put(storageKey, bytes, { contentType }, ctx);
+  const prevMeta = parseJsonValue<Record<string, unknown>>(existing.rows[0]!.meta, {});
+  const prevAttachments = Array.isArray(prevMeta.attachments) ? prevMeta.attachments : [];
+  const attachment = {
+    key: storageKey,
+    filename,
+    url: `/api/files/${storageKey}`,
+    size: stored.size,
+    sha256: stored.sha256,
+    contentType,
+  };
+  const nextMeta = { ...prevMeta, attachments: [...prevAttachments, attachment] };
+  const now = new Date().toISOString();
+
+  await services.sql.execute(
+    {
+      sql: `UPDATE inbox SET meta = ${jsonExpr(services, 1)}, updated_at = ${p(2)}, np_revision = np_revision + 1 WHERE id = ${p(3)} AND deleted_at IS NULL`,
+      params: [
+        { type: "json", value: nextMeta },
+        { type: "instant", value: now },
+        { type: "id", value: entryId },
+      ],
+      operationId: "inbox.attachments.update",
+      readOnly: false,
+    },
+    ctx,
+  );
+
+  return { status: 201, data: { attachment, inboxId: entryId } };
+};
+
 export const fileDownloadHandler: PluginHandler = async (req, ctx, services) => {
   if (!services.fileStorage) {
     throw new NiceProError({

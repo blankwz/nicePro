@@ -13,7 +13,8 @@
     "test": "vitest run",
     "probe:node": "pnpm --filter @nicepro/runtime-node run probe",
     "probe:workers": "pnpm --filter @nicepro/runtime-workers run probe:bundle",
-    "audit:drafts": "pnpm --filter @nicepro/config run audit:drafts"
+    "audit:drafts": "pnpm --filter @nicepro/config run audit:drafts",
+    "start:hamsternest": "node scripts/dev-hamsternest.mjs"
   },
   "devDependencies": {
     "@nicepro/app-hamsternest": "workspace:*",

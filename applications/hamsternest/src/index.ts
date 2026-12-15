@@ -43,6 +43,7 @@ import {
   exportSnapshotHandler,
   fileDownloadHandler,
   importUrlsHandler,
+  inboxAttachmentUploadHandler,
   itemReaderGetHandler,
   itemReaderRefreshHandler,
   itemUploadHandler,
@@ -86,6 +87,7 @@ export const HAMSTERNEST_OPERATIONS: Readonly<Record<string, OperationSpec>> = {
   "inbox.triage": { id: "inbox.triage", handler: "hamsternest.triage", scopesAny: ["write"], requires: ["atomicBatch"] },
   "inbox.file": { id: "inbox.file", handler: "hamsternest.inboxFile", scopesAny: ["write"], requires: ["atomicBatch"] },
   "inbox.toTask": { id: "inbox.toTask", handler: "hamsternest.inboxToTask", scopesAny: ["write"], requires: ["atomicBatch"] },
+  "inbox.attachments.upload": { id: "inbox.attachments.upload", handler: "hamsternest.inboxAttachmentUpload", scopesAny: ["write"] },
 
   // Tasks
   "task.list": { id: "task.list", template: "generic.list", entity: "tasks", scopesAny: ["read", "write"], listEnvelope: "tasks" },
@@ -196,6 +198,7 @@ export const HAMSTERNEST_ROUTES: readonly RouteSpec[] = [
   { method: "POST", path: "/api/inbox/:id/triage", operation: "inbox.triage" },
   { method: "POST", path: "/api/inbox/:id/file", operation: "inbox.file" },
   { method: "POST", path: "/api/inbox/:id/to-task", operation: "inbox.toTask" },
+  { method: "POST", path: "/api/inbox/:id/attachments", operation: "inbox.attachments.upload" },
 
   // Tasks (static subpaths first)
   { method: "GET", path: "/api/tasks", operation: "task.list" },
@@ -312,6 +315,7 @@ export function createHamsterNestKernel(options: {
       "hamsternest.tokensCreate": tokensCreateHandler,
       "hamsternest.tokensDelete": tokensDeleteHandler,
       "hamsternest.itemUpload": itemUploadHandler,
+      "hamsternest.inboxAttachmentUpload": inboxAttachmentUploadHandler,
       "hamsternest.fileDownload": fileDownloadHandler,
       "hamsternest.itemReaderGet": itemReaderGetHandler,
       "hamsternest.itemReaderRefresh": itemReaderRefreshHandler,
