@@ -1,0 +1,190 @@
+﻿{
+  "auditedAt": "2026-12-01T23:15:37.196Z",
+  "totalFiles": 5,
+  "allValidInDraftMode": true,
+  "anyRuntimeReady": false,
+  "files": [
+    {
+      "file": "examples/hamsternest/application.plan.yaml",
+      "kind": "ApplicationDefinition",
+      "schemaValidInDraftMode": true,
+      "runtimeReady": false,
+      "runtimeBlockers": [
+        {
+          "path": "/metadata/stage",
+          "code": "DESIGN_ONLY_DRAFT",
+          "message": "Configuration is marked stage=design-only and cannot be used as runtime config"
+        },
+        {
+          "path": "/entities/inbox/schemaFrom",
+          "code": "UNEXPANDED_SCHEMA_REF",
+          "message": "Entity \"inbox\" uses unexpanded schemaFrom=\"extracted-model:InboxEntry\""
+        },
+        {
+          "path": "/entities/tasks/schemaFrom",
+          "code": "UNEXPANDED_SCHEMA_REF",
+          "message": "Entity \"tasks\" uses unexpanded schemaFrom=\"extracted-model:Task\""
+        },
+        {
+          "path": "/entities/clipboard/schemaFrom",
+          "code": "UNEXPANDED_SCHEMA_REF",
+          "message": "Entity \"clipboard\" uses unexpanded schemaFrom=\"extracted-model:InboxEntry\""
+        },
+        {
+          "path": "/entities/annotations/schemaFrom",
+          "code": "UNEXPANDED_SCHEMA_REF",
+          "message": "Entity \"annotations\" uses unexpanded schemaFrom=\"extracted-model:Annotation\""
+        },
+        {
+          "path": "/routes/0/status",
+          "code": "PLANNED_ROUTE_EXTENSION",
+          "message": "Route GET /api/items/:item_id is marked planned-extension"
+        }
+      ],
+      "draftWarnings": [
+        {
+          "path": "/metadata/stage",
+          "code": "DESIGN_ONLY_DRAFT",
+          "message": "Configuration is marked stage=design-only and cannot be used as runtime config"
+        },
+        {
+          "path": "/entities/inbox/schemaFrom",
+          "code": "UNEXPANDED_SCHEMA_REF",
+          "message": "Entity \"inbox\" uses unexpanded schemaFrom=\"extracted-model:InboxEntry\""
+        },
+        {
+          "path": "/entities/tasks/schemaFrom",
+          "code": "UNEXPANDED_SCHEMA_REF",
+          "message": "Entity \"tasks\" uses unexpanded schemaFrom=\"extracted-model:Task\""
+        },
+        {
+          "path": "/entities/clipboard/schemaFrom",
+          "code": "UNEXPANDED_SCHEMA_REF",
+          "message": "Entity \"clipboard\" uses unexpanded schemaFrom=\"extracted-model:InboxEntry\""
+        },
+        {
+          "path": "/entities/annotations/schemaFrom",
+          "code": "UNEXPANDED_SCHEMA_REF",
+          "message": "Entity \"annotations\" uses unexpanded schemaFrom=\"extracted-model:Annotation\""
+        },
+        {
+          "path": "/routes/0/status",
+          "code": "PLANNED_ROUTE_EXTENSION",
+          "message": "Route GET /api/items/:item_id is marked planned-extension"
+        }
+      ],
+      "placeholders": [
+        "metadata.stage = design-only",
+        "entities.inbox.schemaFrom = extracted-model:InboxEntry (unexpanded model)",
+        "entities.tasks.schemaFrom = extracted-model:Task (unexpanded model)",
+        "entities.clipboard.schemaFrom = extracted-model:InboxEntry (unexpanded model)",
+        "entities.annotations.schemaFrom = extracted-model:Annotation (unexpanded model)",
+        "entities.preferences has no explicit fields defined",
+        "entities.accessTokens has no explicit fields defined",
+        "entities.webhooks has no explicit fields defined",
+        "entities.webhookEvents has no explicit fields defined",
+        "plugin hamsternest.updateItem (unimplemented in P0)",
+        "plugin hamsternest.triage (unimplemented in P0)",
+        "plugin hamsternest.feedJson (unimplemented in P0)",
+        "plugin hamsternest.normalizeSource (unimplemented in P0)",
+        "plugin hamsternest.legacyAuth (unimplemented in P0)",
+        "route GET /api/items/:item_id (status=planned-extension)"
+      ]
+    },
+    {
+      "file": "examples/hamsternest/profiles.plan.yaml",
+      "kind": "DeploymentProfiles",
+      "schemaValidInDraftMode": true,
+      "runtimeReady": false,
+      "runtimeBlockers": [
+        {
+          "path": "/metadata/stage",
+          "code": "DESIGN_ONLY_DRAFT",
+          "message": "DeploymentProfiles is marked stage=design-only"
+        }
+      ],
+      "draftWarnings": [
+        {
+          "path": "/metadata/stage",
+          "code": "DESIGN_ONLY_DRAFT",
+          "message": "DeploymentProfiles is marked stage=design-only"
+        }
+      ],
+      "placeholders": [
+        "metadata.stage = design-only"
+      ]
+    },
+    {
+      "file": "examples/hamsternest/http-connector.plan.yaml",
+      "kind": "ConnectorDefinition",
+      "schemaValidInDraftMode": true,
+      "runtimeReady": false,
+      "runtimeBlockers": [
+        {
+          "path": "/metadata/stage",
+          "code": "DESIGN_ONLY_DRAFT",
+          "message": "ConnectorDefinition is marked stage=design-only"
+        }
+      ],
+      "draftWarnings": [
+        {
+          "path": "/metadata/stage",
+          "code": "DESIGN_ONLY_DRAFT",
+          "message": "ConnectorDefinition is marked stage=design-only"
+        }
+      ],
+      "placeholders": [
+        "metadata.stage = design-only",
+        "capabilities.compareAndSwap = unverified"
+      ]
+    },
+    {
+      "file": "examples/hamsternest/queries.plan.yaml",
+      "kind": "QueryPack",
+      "schemaValidInDraftMode": true,
+      "runtimeReady": false,
+      "runtimeBlockers": [
+        {
+          "path": "/metadata/stage",
+          "code": "DESIGN_ONLY_DRAFT",
+          "message": "QueryPack is marked stage=design-only"
+        }
+      ],
+      "draftWarnings": [
+        {
+          "path": "/metadata/stage",
+          "code": "DESIGN_ONLY_DRAFT",
+          "message": "QueryPack is marked stage=design-only"
+        }
+      ],
+      "placeholders": [
+        "metadata.stage = design-only",
+        "queries contains 3 sample queries (incomplete set for P6)"
+      ]
+    },
+    {
+      "file": "examples/inventory/application.plan.yaml",
+      "kind": "ApplicationDefinition",
+      "schemaValidInDraftMode": true,
+      "runtimeReady": false,
+      "runtimeBlockers": [
+        {
+          "path": "/metadata/stage",
+          "code": "DESIGN_ONLY_DRAFT",
+          "message": "Configuration is marked stage=design-only and cannot be used as runtime config"
+        }
+      ],
+      "draftWarnings": [
+        {
+          "path": "/metadata/stage",
+          "code": "DESIGN_ONLY_DRAFT",
+          "message": "Configuration is marked stage=design-only and cannot be used as runtime config"
+        }
+      ],
+      "placeholders": [
+        "metadata.stage = design-only",
+        "plugin inventory.adjustStock (unimplemented in P0)"
+      ]
+    }
+  ]
+}

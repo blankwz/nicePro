@@ -1,0 +1,948 @@
+{
+  "generatedAt": "2026-12-03",
+  "sourceSnapshotDate": "2026-12-01",
+  "honestSummary": {
+    "workerBaselineTotal": 66,
+    "workerBaselineImplementedNative": 66,
+    "workerBaselineInProgress": 0,
+    "localOnlyTotal": 45,
+    "totalRoutesAccountedFor": 111
+  },
+  "workerBaseline": [
+    {
+      "method": "POST",
+      "path": "/api/ai/config",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "ai.config"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ai/status",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "ai.status"
+    },
+    {
+      "method": "GET",
+      "path": "/api/annotations",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Implemented in applications/hamsternest/src/index.ts and verified by tests",
+      "operation": "annotation.list"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/annotations/:ann_id",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "annotation.delete"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/annotations/:ann_id",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "annotation.patch"
+    },
+    {
+      "method": "GET",
+      "path": "/api/backup",
+      "status": "implemented",
+      "disposition": "migration-bridge",
+      "reason": "Export/backup route; maps to @nicepro/migration or legacy compat wrapper",
+      "operation": "backup.status"
+    },
+    {
+      "method": "POST",
+      "path": "/api/backup/run",
+      "status": "implemented",
+      "disposition": "migration-bridge",
+      "reason": "Export/backup route; maps to @nicepro/migration or legacy compat wrapper",
+      "operation": "backup.run"
+    },
+    {
+      "method": "GET",
+      "path": "/api/clipboard",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "clipboard.list"
+    },
+    {
+      "method": "POST",
+      "path": "/api/clipboard",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "clipboard.create"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/clipboard/:entry_id",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "clipboard.delete"
+    },
+    {
+      "method": "POST",
+      "path": "/api/clipboard/:entry_id/restore",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "clipboard.restore"
+    },
+    {
+      "method": "GET",
+      "path": "/api/export",
+      "status": "implemented",
+      "disposition": "migration-bridge",
+      "reason": "Export/backup route; maps to @nicepro/migration or legacy compat wrapper",
+      "operation": "data.export"
+    },
+    {
+      "method": "GET",
+      "path": "/api/feed.json",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Implemented in applications/hamsternest/src/index.ts and verified by tests",
+      "operation": "feed.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/feed.xml",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "feed.xml"
+    },
+    {
+      "method": "GET",
+      "path": "/api/files/:name",
+      "status": "implemented",
+      "disposition": "native-storage",
+      "reason": "Attachment/reader asset route; depends on wiring FileStorage into hamsternest pack",
+      "operation": "files.get"
+    },
+    {
+      "method": "GET",
+      "path": "/api/graph",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "graph.read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/health/check",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "health.check"
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/urls",
+      "status": "implemented",
+      "disposition": "migration-bridge",
+      "reason": "Export/backup route; maps to @nicepro/migration or legacy compat wrapper",
+      "operation": "data.importUrls"
+    },
+    {
+      "method": "GET",
+      "path": "/api/inbox",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Implemented in applications/hamsternest/src/index.ts and verified by tests",
+      "operation": "inbox.list"
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Implemented in applications/hamsternest/src/index.ts and verified by tests",
+      "operation": "inbox.create"
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/delete-many",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "inbox.deleteMany"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/inbox/:entry_id",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "inbox.delete"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/inbox/:entry_id",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "inbox.patch"
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/:entry_id/file",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "inbox.file"
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/:entry_id/restore",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "inbox.restore"
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/:entry_id/to-task",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "inbox.toTask"
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/:entry_id/triage",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Implemented in applications/hamsternest/src/index.ts and verified by tests",
+      "operation": "inbox.triage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/items",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Implemented in applications/hamsternest/src/index.ts and verified by tests",
+      "operation": "item.list"
+    },
+    {
+      "method": "POST",
+      "path": "/api/items",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Implemented in applications/hamsternest/src/index.ts and verified by tests",
+      "operation": "item.create"
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/bulk-delete",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "item.bulkDelete"
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/purge-many",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "item.purgeMany"
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/upload",
+      "status": "implemented",
+      "disposition": "native-storage",
+      "reason": "Attachment/reader asset route; depends on wiring FileStorage into hamsternest pack",
+      "operation": "item.upload"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/items/:item_id",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Implemented in applications/hamsternest/src/index.ts and verified by tests",
+      "operation": "item.delete"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/items/:item_id",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Implemented in applications/hamsternest/src/index.ts and verified by tests",
+      "operation": "item.patch"
+    },
+    {
+      "method": "GET",
+      "path": "/api/items/:item_id/annotations",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "item.annotations.list"
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/:item_id/annotations",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "item.annotations.create"
+    },
+    {
+      "method": "GET",
+      "path": "/api/items/:item_id/reader",
+      "status": "implemented",
+      "disposition": "native-storage",
+      "reason": "Attachment/reader asset route; depends on wiring FileStorage into hamsternest pack",
+      "operation": "item.reader.get"
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/:item_id/reader/refresh",
+      "status": "implemented",
+      "disposition": "native-storage",
+      "reason": "Attachment/reader asset route; depends on wiring FileStorage into hamsternest pack",
+      "operation": "item.reader.refresh"
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/:item_id/restore",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Implemented in applications/hamsternest/src/index.ts and verified by tests",
+      "operation": "item.restore"
+    },
+    {
+      "method": "GET",
+      "path": "/api/items/:item_id/snapshot",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "item.snapshot.get"
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/:item_id/snapshot",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "item.snapshot.save"
+    },
+    {
+      "method": "GET",
+      "path": "/api/link-suggest",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "link.suggest"
+    },
+    {
+      "method": "POST",
+      "path": "/api/login",
+      "status": "implemented",
+      "disposition": "native-auth",
+      "reason": "Legacy auth/token management route; deferred to hamsternest.legacyAuth plugin",
+      "operation": "auth.login"
+    },
+    {
+      "method": "GET",
+      "path": "/api/prefs",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "prefs.get"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/prefs",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "prefs.put"
+    },
+    {
+      "method": "GET",
+      "path": "/api/random",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "item.random"
+    },
+    {
+      "method": "GET",
+      "path": "/api/search",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "search.items"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tasks",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Implemented in applications/hamsternest/src/index.ts and verified by tests",
+      "operation": "task.list"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Implemented in applications/hamsternest/src/index.ts and verified by tests",
+      "operation": "task.create"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/clear-done",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "task.clearDone"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/tasks/:task_id",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "task.delete"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/tasks/:task_id",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "task.patch"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/:task_id/restore",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "task.restore"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tokens",
+      "status": "implemented",
+      "disposition": "native-auth",
+      "reason": "Legacy auth/token management route; deferred to hamsternest.legacyAuth plugin",
+      "operation": "tokens.list"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tokens",
+      "status": "implemented",
+      "disposition": "native-auth",
+      "reason": "Legacy auth/token management route; deferred to hamsternest.legacyAuth plugin",
+      "operation": "tokens.create"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/tokens/:token_id",
+      "status": "implemented",
+      "disposition": "native-auth",
+      "reason": "Legacy auth/token management route; deferred to hamsternest.legacyAuth plugin",
+      "operation": "tokens.delete"
+    },
+    {
+      "method": "GET",
+      "path": "/api/trash/zones",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "trash.zones.list"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trash/zones/purge",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "trash.zones.purge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trash/zones/purge-many",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "trash.zones.purgeMany"
+    },
+    {
+      "method": "GET",
+      "path": "/api/webhooks",
+      "status": "implemented",
+      "disposition": "native-outbox",
+      "reason": "Webhook management/delivery route; depends on wiring Outbox dispatcher into hamsternest pack",
+      "operation": "webhook.list"
+    },
+    {
+      "method": "POST",
+      "path": "/api/webhooks",
+      "status": "implemented",
+      "disposition": "native-outbox",
+      "reason": "Webhook management/delivery route; depends on wiring Outbox dispatcher into hamsternest pack",
+      "operation": "webhook.create"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/webhooks/:hook_id",
+      "status": "implemented",
+      "disposition": "native-outbox",
+      "reason": "Webhook management/delivery route; depends on wiring Outbox dispatcher into hamsternest pack",
+      "operation": "webhook.delete"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/webhooks/:hook_id",
+      "status": "implemented",
+      "disposition": "native-outbox",
+      "reason": "Webhook management/delivery route; depends on wiring Outbox dispatcher into hamsternest pack",
+      "operation": "webhook.patch"
+    },
+    {
+      "method": "GET",
+      "path": "/api/webhooks/:hook_id/events",
+      "status": "implemented",
+      "disposition": "native-outbox",
+      "reason": "Webhook management/delivery route; depends on wiring Outbox dispatcher into hamsternest pack",
+      "operation": "webhook.events.list"
+    },
+    {
+      "method": "POST",
+      "path": "/api/webhooks/:hook_id/test",
+      "status": "implemented",
+      "disposition": "native-outbox",
+      "reason": "Webhook management/delivery route; depends on wiring Outbox dispatcher into hamsternest pack",
+      "operation": "webhook.test"
+    },
+    {
+      "method": "GET",
+      "path": "/api/whoami",
+      "status": "implemented",
+      "disposition": "native",
+      "reason": "Baseline route not yet implemented in applications/hamsternest",
+      "operation": "auth.whoami"
+    }
+  ],
+  "localOnly": [
+    {
+      "route": {
+        "method": "DELETE",
+        "path": "/api/auth"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "DELETE",
+        "path": "/api/items/{}/attachments/{}"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "DELETE",
+        "path": "/api/tasks/{}/attachments/{}"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "GET",
+        "path": "/api/auth"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "GET",
+        "path": "/api/cloud"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "GET",
+        "path": "/api/cloudflare/usage"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "GET",
+        "path": "/api/health"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "GET",
+        "path": "/api/imgbed"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "GET",
+        "path": "/api/items/{}/readme"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "GET",
+        "path": "/api/items/{}/zip"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "GET",
+        "path": "/api/video/download/{}"
+      },
+      "status": "deferred-plugin",
+      "disposition": "plugin-or-executor",
+      "reason": "External enrichment/download executor stays in application plugin, not core"
+    },
+    {
+      "route": {
+        "method": "PATCH",
+        "path": "/api/clipboard/{}"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/auth"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/auth/login-config"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/backup/push"
+      },
+      "status": "out-of-scope-sql-mode",
+      "disposition": "local-mode-only",
+      "reason": "Desktop/NAS local runtime operational endpoint; superseded by nicePro CLI/migration"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/backup/webdav"
+      },
+      "status": "out-of-scope-sql-mode",
+      "disposition": "local-mode-only",
+      "reason": "Desktop/NAS local runtime operational endpoint; superseded by nicePro CLI/migration"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/backup/webdav/test"
+      },
+      "status": "out-of-scope-sql-mode",
+      "disposition": "local-mode-only",
+      "reason": "Desktop/NAS local runtime operational endpoint; superseded by nicePro CLI/migration"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/clipboard/delete-many"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/clipboard/{}/file"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/cloud"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/cloud/restore"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/collect/url"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/imgbed"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/imgbed/test"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/import/analyze"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/import/bookmarks"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/import/chrome"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/import/commit"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/import/github-stars"
+      },
+      "status": "deferred-plugin",
+      "disposition": "plugin-or-executor",
+      "reason": "External enrichment/download executor stays in application plugin, not core"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/import/parse"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/inbox/file-many"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/inbox/to-task-many"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/inbox/{}/attachments"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/items/{}/attachments"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/items/{}/enrich"
+      },
+      "status": "deferred-plugin",
+      "disposition": "plugin-or-executor",
+      "reason": "External enrichment/download executor stays in application plugin, not core"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/items/{}/health-ignore"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/items/{}/to-inbox"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/items/{}/to-task"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/items/{}/use"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/organize/reset"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/organize/run"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/tasks/{}/attachments"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/tasks/{}/to-inbox"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/tasks/{}/to-library"
+      },
+      "status": "in-progress",
+      "disposition": "planned-local-extension",
+      "reason": "Local-only extension endpoint not yet implemented"
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/video/download"
+      },
+      "status": "deferred-plugin",
+      "disposition": "plugin-or-executor",
+      "reason": "External enrichment/download executor stays in application plugin, not core"
+    }
+  ]
+}

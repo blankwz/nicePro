@@ -1,0 +1,171 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nicepro.local/schemas/v1alpha1/application.schema.json",
+  "title": "NicePro ApplicationDefinition",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["specVersion", "kind", "metadata", "logicalSchemaVersion", "entities", "operations"],
+  "properties": {
+    "specVersion": { "const": "nicepro/v1alpha1" },
+    "kind": { "const": "ApplicationDefinition" },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,63}$" },
+        "stage": { "enum": ["design-only", "alpha", "beta", "production"] },
+        "description": { "type": "string" }
+      }
+    },
+    "logicalSchemaVersion": { "type": "integer", "minimum": 1 },
+    "compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "defaultProfile": { "type": "string", "minLength": 1 },
+        "profiles": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "sourceInventory": { "type": "string", "minLength": 1 },
+        "requiredRouteBaseline": { "type": "string", "minLength": 1 }
+      }
+    },
+    "queryPack": { "type": "string", "minLength": 1 },
+    "migrationPack": { "type": "string", "minLength": 1 },
+    "requiredCapabilities": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "atomicBatch",
+          "interactiveTransactions",
+          "compareAndSwap",
+          "jsonRead",
+          "streamingRows",
+          "blobValues",
+          "fullTextSearch",
+          "snapshotExport"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "entities": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["table"],
+        "properties": {
+          "table": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+          "primaryKey": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+          "documentColumn": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+          "indexedFields": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "softDeleteField": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+          "schemaFrom": { "type": "string", "minLength": 1 },
+          "access": { "enum": ["standard", "named-operations-only", "management-only"] },
+          "keyAllowlist": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "secretFields": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "concurrency": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["strategy", "storageColumn"],
+            "properties": {
+              "strategy": { "enum": ["revision", "timestamp"] },
+              "storageColumn": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+              "wire": { "enum": ["etag", "header", "body"] },
+              "legacyIfMatch": { "type": "string" }
+            }
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": ["type"]
+            }
+          },
+          "relations": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["localField", "target", "targetField"],
+              "properties": {
+                "localField": { "type": "string", "minLength": 1 },
+                "target": { "type": "string", "minLength": 1 },
+                "targetField": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "operations": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "template": {
+            "enum": [
+              "generic.list",
+              "generic.get",
+              "generic.create",
+              "generic.update",
+              "generic.patch",
+              "generic.delete",
+              "generic.restore"
+            ]
+          },
+          "entity": { "type": "string", "minLength": 1 },
+          "query": { "type": "string", "minLength": 1 },
+          "handler": { "type": "string", "minLength": 1 },
+          "source": { "type": "string", "minLength": 1 },
+          "scopesAny": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "requires": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "atomicBatch",
+                "interactiveTransactions",
+                "compareAndSwap",
+                "jsonRead",
+                "streamingRows",
+                "blobValues",
+                "fullTextSearch",
+                "snapshotExport"
+              ]
+            }
+          },
+          "output": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      }
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["method", "path", "operation"],
+        "properties": {
+          "method": { "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] },
+          "path": { "type": "string", "pattern": "^/" },
+          "operation": { "type": "string", "minLength": 1 },
+          "status": { "enum": ["active", "planned-extension", "deprecated"] }
+        }
+      }
+    },
+    "plugins": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*\\.[a-z][a-zA-Z0-9-]*$" },
+      "uniqueItems": true
+    },
+    "notes": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

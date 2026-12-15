@@ -1,0 +1,32 @@
+{
+  "phase": "P1",
+  "status": "DONE",
+  "recordedAt": "2026-12-01T23:22:10.000Z",
+  "provider": "sqlite",
+  "transport": "native-file",
+  "driver": "better-sqlite3@11.10.0",
+  "testAlias": "sqlite-local-isolated",
+  "commands": [
+    { "cmd": "pnpm build", "exitCode": 0 },
+    { "cmd": "pnpm typecheck", "exitCode": 0 },
+    { "cmd": "pnpm test", "exitCode": 0, "files": 3, "passed": 18, "failed": 0 }
+  ],
+  "verifiedCapabilities": [
+    "atomicBatch",
+    "interactiveTransactions",
+    "compareAndSwap",
+    "jsonRead",
+    "streamingRows",
+    "blobValues",
+    "fullTextSearch",
+    "snapshotExport"
+  ],
+  "verticalSlice": {
+    "application": "@nicepro/app-inventory",
+    "httpRestartPersistence": true,
+    "casConflict409": true,
+    "softDeleteAndRestore": true,
+    "cursorProfileIsolation": true,
+    "atomicBatchRollback": true
+  }
+}

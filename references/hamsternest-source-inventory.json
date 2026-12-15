@@ -1,0 +1,2622 @@
+{
+  "snapshotDate": "2026-12-01",
+  "purpose": "Planning-only structural inventory; does not verify response or runtime equivalence.",
+  "sourceRoot": "G:\\AICODE\\202611_fav",
+  "secretsOrUserDataCopied": false,
+  "sourceFiles": [
+    {
+      "path": "main.py",
+      "sha256": "0c8988172dcc5651c98e192c8667d43d9452edc18196182e19240aa060c72577"
+    },
+    {
+      "path": "Dockerfile",
+      "sha256": "7a76300ce9ea86ccc41a04e58a32c2dd8c63faa708e85c32975318499c717d02"
+    },
+    {
+      "path": "docker-compose.yml",
+      "sha256": "05c1b13d946937c955316263ed7aef75e66436a1b15f990001a25148cb91a27c"
+    },
+    {
+      "path": "hamster/config.py",
+      "sha256": "1aedcf29e7428a6fe42c3609b9d026fd9f998be27b9a59e2e20e4ace4a32f67d"
+    },
+    {
+      "path": "hamster/db.py",
+      "sha256": "28ce37263f6fec726425c7cf15698c149a5290671bedff5191a493f707dd8737"
+    },
+    {
+      "path": "hamster/store.py",
+      "sha256": "200b27384ae3d25b1595fc34abcdc547d0e1430a75bcec530efec68bbcb98f47"
+    },
+    {
+      "path": "hamster/models.py",
+      "sha256": "385d68e85b0a5788f2704adcf35f47e6ed30b6def3fd67cbfd48c15f4c1a92ac"
+    },
+    {
+      "path": "hamster/zones.py",
+      "sha256": "7a70e61a7cd66efa976d0362052912eb95c59cad4fa0dfaee391b612b2c4ce31"
+    },
+    {
+      "path": "hamster/server.py",
+      "sha256": "0950b30cc915497298bd0b9870ab4695840c14af0cf200bf980a40ac4f908fa9"
+    },
+    {
+      "path": "hamster/auth.py",
+      "sha256": "59aac736b9fbabc7d5857bdf55756ed7d0520a2b48de3338319b6e1c7ab09bb6"
+    },
+    {
+      "path": "hamster/tokens.py",
+      "sha256": "9163054515d4d5d327b6c829e02d1cc172bda5b11acde4b7d265e4e55e3b5bca"
+    },
+    {
+      "path": "hamster/webhooks.py",
+      "sha256": "1ae2d6f9de5f9965ed7eac6f79a63b28533c3daa1980e7f1c92f104082bdc0c8"
+    },
+    {
+      "path": "hamster/backup.py",
+      "sha256": "9ee2466dae7155b66ee07f0f307e5dd16c85008f7c0fccf49d9cbb9e90708857"
+    },
+    {
+      "path": "hamster/reader.py",
+      "sha256": "147de369e295625340df5a10a0220dc234d72dd269688ab2aa066727aae8a7fa"
+    },
+    {
+      "path": "hamster/mcp_server.py",
+      "sha256": "2aef136a9ef307fca3ef8d156f8e400301cc1dd6024826b87671db9a9e9654bd"
+    },
+    {
+      "path": "hamster/cli.py",
+      "sha256": "50b90204437f5b061302eb16b966f4554cb4ca70d48f5dcd0abcc4fe8f9e1251"
+    },
+    {
+      "path": "worker/wrangler.jsonc",
+      "sha256": "923c3beffdf5e16991422e5fd5978e0276d3118458bae7546f198a8a53f93c37"
+    },
+    {
+      "path": "worker/migrations/0001_init.sql",
+      "sha256": "b36578e946943c316b5fa01c232ba4f398739ea3deb2931c427256a921ac709f"
+    },
+    {
+      "path": "worker/src/index.ts",
+      "sha256": "2838ac6bc5e41071e89b5d424e5477e0231b1a56edff8dc5f989b9544fb5a649"
+    },
+    {
+      "path": "worker/src/models.ts",
+      "sha256": "4fdc4bac477736dbabd0e5e4c68f158bb95dddc81245ac87d7ca36843fbe303b"
+    },
+    {
+      "path": "worker/src/auth.ts",
+      "sha256": "414f337d9596db593286a89ac1cf667cc0c36a042e119223b7b4c3767aec394a"
+    },
+    {
+      "path": "worker/src/items.ts",
+      "sha256": "f4e5d858f9dd46a82a087e2df98482e5dd53ad18614c035c7229b6a7e694525b"
+    },
+    {
+      "path": "worker/src/zones.ts",
+      "sha256": "b8659a455cb77e48ac0d6c8ed1b71a49ba42f7e431c35056aaa0f23804b60ec9"
+    },
+    {
+      "path": "worker/src/knowledge.ts",
+      "sha256": "cbd2616857d469893a421e70478216fdff714f12f192992e33d50d7a8ed4fbc7"
+    },
+    {
+      "path": "worker/src/files.ts",
+      "sha256": "2b17f9187f4c2cdce673f465530b05bc5aacb51272906e026ae3c281afb4ca6e"
+    },
+    {
+      "path": "worker/src/feed.ts",
+      "sha256": "e19056c6025d5e205b41facf5371b86f81ad871f0bfdbfe97ebcb914b3a68e01"
+    },
+    {
+      "path": "worker/src/webhooks.ts",
+      "sha256": "da67ebd1e6a870f9a86dbd19d478b43e4279443091a847684342f43658b25fb6"
+    },
+    {
+      "path": "worker/src/extras.ts",
+      "sha256": "f9c8d6d71232615a723e7b6586251319eaa1bceccd3722340669143c26fb5bfc"
+    },
+    {
+      "path": "client/internal/backend/backend.go",
+      "sha256": "83cbd1e68150680a565c000f58d0765687b0ede32e72b759a16e937671cde599"
+    },
+    {
+      "path": "client/internal/gui/proxy.go",
+      "sha256": "8d8267e7090053c39ecdb1b88e62831481d69c56d02d6af7245022368cb36ed9"
+    },
+    {
+      "path": "extension/background.js",
+      "sha256": "6cd0aaa5ca12bf25ddbcc0e2038604ef3dda688e042075e9a9c12248834037be"
+    },
+    {
+      "path": "scripts/migrate_to_cf.py",
+      "sha256": "e91fa593b7a807b085b22dbcf7921d83157855d1dae12f3b7e5e5ed77afc456c"
+    },
+    {
+      "path": "scripts/sync_files_to_r2.py",
+      "sha256": "1eb509d1d2a26b1b763989d1dbb25c613965bb3f942dd01267e40f1218e9c438"
+    }
+  ],
+  "routeSummary": {
+    "local": 111,
+    "worker": 66,
+    "commonShape": 66,
+    "localOnly": 45,
+    "workerOnly": 0
+  },
+  "localRoutes": [
+    {
+      "method": "POST",
+      "path": "/api/ai/config",
+      "canonical": "/api/ai/config",
+      "handler": "ai_config_update",
+      "line": 2530
+    },
+    {
+      "method": "GET",
+      "path": "/api/ai/status",
+      "canonical": "/api/ai/status",
+      "handler": "ai_status",
+      "line": 2499
+    },
+    {
+      "method": "GET",
+      "path": "/api/annotations",
+      "canonical": "/api/annotations",
+      "handler": "list_all_annotations",
+      "line": 1310
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/annotations/{ann_id}",
+      "canonical": "/api/annotations/{}",
+      "handler": "remove_annotation",
+      "line": 1302
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/annotations/{ann_id}",
+      "canonical": "/api/annotations/{}",
+      "handler": "patch_annotation",
+      "line": 1293
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth",
+      "canonical": "/api/auth",
+      "handler": "auth_clear",
+      "line": 2120
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth",
+      "canonical": "/api/auth",
+      "handler": "auth_get",
+      "line": 2094
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth",
+      "canonical": "/api/auth",
+      "handler": "auth_set",
+      "line": 2113
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/login-config",
+      "canonical": "/api/auth/login-config",
+      "handler": "login_config_save",
+      "line": 2127
+    },
+    {
+      "method": "GET",
+      "path": "/api/backup",
+      "canonical": "/api/backup",
+      "handler": "backup_status",
+      "line": 2285
+    },
+    {
+      "method": "POST",
+      "path": "/api/backup/push",
+      "canonical": "/api/backup/push",
+      "handler": "backup_push",
+      "line": 2359
+    },
+    {
+      "method": "POST",
+      "path": "/api/backup/run",
+      "canonical": "/api/backup/run",
+      "handler": "backup_run",
+      "line": 2310
+    },
+    {
+      "method": "POST",
+      "path": "/api/backup/webdav",
+      "canonical": "/api/backup/webdav",
+      "handler": "webdav_save",
+      "line": 2327
+    },
+    {
+      "method": "POST",
+      "path": "/api/backup/webdav/test",
+      "canonical": "/api/backup/webdav/test",
+      "handler": "webdav_test",
+      "line": 2346
+    },
+    {
+      "method": "GET",
+      "path": "/api/clipboard",
+      "canonical": "/api/clipboard",
+      "handler": "list_clipboard",
+      "line": 754
+    },
+    {
+      "method": "POST",
+      "path": "/api/clipboard",
+      "canonical": "/api/clipboard",
+      "handler": "capture_clipboard",
+      "line": 763
+    },
+    {
+      "method": "POST",
+      "path": "/api/clipboard/delete-many",
+      "canonical": "/api/clipboard/delete-many",
+      "handler": "clipboard_delete_many",
+      "line": 858
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/clipboard/{entry_id}",
+      "canonical": "/api/clipboard/{}",
+      "handler": "remove_clipboard",
+      "line": 798
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/clipboard/{entry_id}",
+      "canonical": "/api/clipboard/{}",
+      "handler": "edit_clipboard",
+      "line": 785
+    },
+    {
+      "method": "POST",
+      "path": "/api/clipboard/{entry_id}/file",
+      "canonical": "/api/clipboard/{}/file",
+      "handler": "file_clipboard_entry",
+      "line": 821
+    },
+    {
+      "method": "POST",
+      "path": "/api/clipboard/{entry_id}/restore",
+      "canonical": "/api/clipboard/{}/restore",
+      "handler": "restore_clipboard",
+      "line": 810
+    },
+    {
+      "method": "GET",
+      "path": "/api/cloud",
+      "canonical": "/api/cloud",
+      "handler": "cloud_get",
+      "line": 2231
+    },
+    {
+      "method": "POST",
+      "path": "/api/cloud",
+      "canonical": "/api/cloud",
+      "handler": "cloud_save",
+      "line": 2217
+    },
+    {
+      "method": "POST",
+      "path": "/api/cloud/restore",
+      "canonical": "/api/cloud/restore",
+      "handler": "cloud_restore",
+      "line": 2262
+    },
+    {
+      "method": "GET",
+      "path": "/api/cloudflare/usage",
+      "canonical": "/api/cloudflare/usage",
+      "handler": "cloudflare_usage",
+      "line": 2238
+    },
+    {
+      "method": "POST",
+      "path": "/api/collect/url",
+      "canonical": "/api/collect/url",
+      "handler": "collect_url",
+      "line": 1561
+    },
+    {
+      "method": "GET",
+      "path": "/api/export",
+      "canonical": "/api/export",
+      "handler": "export_items",
+      "line": 2008
+    },
+    {
+      "method": "GET",
+      "path": "/api/feed.json",
+      "canonical": "/api/feed.json",
+      "handler": "feed_json",
+      "line": 1841
+    },
+    {
+      "method": "GET",
+      "path": "/api/feed.xml",
+      "canonical": "/api/feed.xml",
+      "handler": "feed_xml",
+      "line": 1885
+    },
+    {
+      "method": "GET",
+      "path": "/api/files/{name}",
+      "canonical": "/api/files/{}",
+      "handler": "get_file",
+      "line": 1433
+    },
+    {
+      "method": "GET",
+      "path": "/api/graph",
+      "canonical": "/api/graph",
+      "handler": "link_graph",
+      "line": 1226
+    },
+    {
+      "method": "GET",
+      "path": "/api/health",
+      "canonical": "/api/health",
+      "handler": "get_health",
+      "line": 1651
+    },
+    {
+      "method": "POST",
+      "path": "/api/health/check",
+      "canonical": "/api/health/check",
+      "handler": "run_health_check",
+      "line": 1615
+    },
+    {
+      "method": "GET",
+      "path": "/api/imgbed",
+      "canonical": "/api/imgbed",
+      "handler": "imgbed_get",
+      "line": 2203
+    },
+    {
+      "method": "POST",
+      "path": "/api/imgbed",
+      "canonical": "/api/imgbed",
+      "handler": "imgbed_save",
+      "line": 2191
+    },
+    {
+      "method": "POST",
+      "path": "/api/imgbed/test",
+      "canonical": "/api/imgbed/test",
+      "handler": "imgbed_test",
+      "line": 2209
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/analyze",
+      "canonical": "/api/import/analyze",
+      "handler": "import_analyze",
+      "line": 2688
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/bookmarks",
+      "canonical": "/api/import/bookmarks",
+      "handler": "import_bookmarks",
+      "line": 2385
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/chrome",
+      "canonical": "/api/import/chrome",
+      "handler": "import_chrome",
+      "line": 2398
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/commit",
+      "canonical": "/api/import/commit",
+      "handler": "import_commit",
+      "line": 2721
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/github-stars",
+      "canonical": "/api/import/github-stars",
+      "handler": "import_github_stars",
+      "line": 2455
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/parse",
+      "canonical": "/api/import/parse",
+      "handler": "import_parse",
+      "line": 2674
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/urls",
+      "canonical": "/api/import/urls",
+      "handler": "import_urls",
+      "line": 2380
+    },
+    {
+      "method": "GET",
+      "path": "/api/inbox",
+      "canonical": "/api/inbox",
+      "handler": "list_inbox",
+      "line": 328
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox",
+      "canonical": "/api/inbox",
+      "handler": "capture_inbox",
+      "line": 337
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/delete-many",
+      "canonical": "/api/inbox/delete-many",
+      "handler": "inbox_delete_many",
+      "line": 736
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/file-many",
+      "canonical": "/api/inbox/file-many",
+      "handler": "file_inbox_many",
+      "line": 656
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/to-task-many",
+      "canonical": "/api/inbox/to-task-many",
+      "handler": "inbox_to_task_many",
+      "line": 702
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/inbox/{entry_id}",
+      "canonical": "/api/inbox/{}",
+      "handler": "remove_inbox",
+      "line": 433
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/inbox/{entry_id}",
+      "canonical": "/api/inbox/{}",
+      "handler": "edit_inbox",
+      "line": 418
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/{entry_id}/attachments",
+      "canonical": "/api/inbox/{}/attachments",
+      "handler": "add_inbox_attachment",
+      "line": 1034
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/{entry_id}/file",
+      "canonical": "/api/inbox/{}/file",
+      "handler": "file_inbox_entry",
+      "line": 496
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/{entry_id}/restore",
+      "canonical": "/api/inbox/{}/restore",
+      "handler": "restore_inbox",
+      "line": 445
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/{entry_id}/to-task",
+      "canonical": "/api/inbox/{}/to-task",
+      "handler": "inbox_to_task",
+      "line": 673
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/{entry_id}/triage",
+      "canonical": "/api/inbox/{}/triage",
+      "handler": "triage_inbox_entry",
+      "line": 555
+    },
+    {
+      "method": "GET",
+      "path": "/api/items",
+      "canonical": "/api/items",
+      "handler": "list_items",
+      "line": 201
+    },
+    {
+      "method": "POST",
+      "path": "/api/items",
+      "canonical": "/api/items",
+      "handler": "add_item",
+      "line": 249
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/bulk-delete",
+      "canonical": "/api/items/bulk-delete",
+      "handler": "bulk_delete_items",
+      "line": 284
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/purge-many",
+      "canonical": "/api/items/purge-many",
+      "handler": "purge_many_items",
+      "line": 308
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/upload",
+      "canonical": "/api/items/upload",
+      "handler": "upload_item",
+      "line": 1379
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/items/{item_id}",
+      "canonical": "/api/items/{}",
+      "handler": "remove_item",
+      "line": 270
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/items/{item_id}",
+      "canonical": "/api/items/{}",
+      "handler": "edit_item",
+      "line": 257
+    },
+    {
+      "method": "GET",
+      "path": "/api/items/{item_id}/annotations",
+      "canonical": "/api/items/{}/annotations",
+      "handler": "list_annotations",
+      "line": 1274
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{item_id}/annotations",
+      "canonical": "/api/items/{}/annotations",
+      "handler": "add_annotation",
+      "line": 1282
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{item_id}/attachments",
+      "canonical": "/api/items/{}/attachments",
+      "handler": "add_item_attachment",
+      "line": 1081
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/items/{item_id}/attachments/{filename}",
+      "canonical": "/api/items/{}/attachments/{}",
+      "handler": "remove_item_attachment",
+      "line": 1098
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{item_id}/enrich",
+      "canonical": "/api/items/{}/enrich",
+      "handler": "enrich_item",
+      "line": 1657
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{item_id}/health-ignore",
+      "canonical": "/api/items/{}/health-ignore",
+      "handler": "ignore_health",
+      "line": 1632
+    },
+    {
+      "method": "GET",
+      "path": "/api/items/{item_id}/reader",
+      "canonical": "/api/items/{}/reader",
+      "handler": "get_reader",
+      "line": 1253
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{item_id}/reader/refresh",
+      "canonical": "/api/items/{}/reader/refresh",
+      "handler": "refresh_reader_doc",
+      "line": 1265
+    },
+    {
+      "method": "GET",
+      "path": "/api/items/{item_id}/readme",
+      "canonical": "/api/items/{}/readme",
+      "handler": "get_readme",
+      "line": 1669
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{item_id}/restore",
+      "canonical": "/api/items/{}/restore",
+      "handler": "restore_item",
+      "line": 298
+    },
+    {
+      "method": "GET",
+      "path": "/api/items/{item_id}/snapshot",
+      "canonical": "/api/items/{}/snapshot",
+      "handler": "get_snapshot",
+      "line": 1361
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{item_id}/snapshot",
+      "canonical": "/api/items/{}/snapshot",
+      "handler": "make_snapshot",
+      "line": 1324
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{item_id}/to-inbox",
+      "canonical": "/api/items/{}/to-inbox",
+      "handler": "item_to_inbox",
+      "line": 1198
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{item_id}/to-task",
+      "canonical": "/api/items/{}/to-task",
+      "handler": "item_to_task",
+      "line": 1175
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{item_id}/use",
+      "canonical": "/api/items/{}/use",
+      "handler": "use_item",
+      "line": 315
+    },
+    {
+      "method": "GET",
+      "path": "/api/items/{item_id}/zip",
+      "canonical": "/api/items/{}/zip",
+      "handler": "get_zip",
+      "line": 1683
+    },
+    {
+      "method": "GET",
+      "path": "/api/link-suggest",
+      "canonical": "/api/link-suggest",
+      "handler": "link_suggest",
+      "line": 1232
+    },
+    {
+      "method": "POST",
+      "path": "/api/login",
+      "canonical": "/api/login",
+      "handler": "login",
+      "line": 2158
+    },
+    {
+      "method": "POST",
+      "path": "/api/organize/reset",
+      "canonical": "/api/organize/reset",
+      "handler": "organize_reset",
+      "line": 2647
+    },
+    {
+      "method": "POST",
+      "path": "/api/organize/run",
+      "canonical": "/api/organize/run",
+      "handler": "organize_run",
+      "line": 2560
+    },
+    {
+      "method": "GET",
+      "path": "/api/prefs",
+      "canonical": "/api/prefs",
+      "handler": "get_prefs",
+      "line": 1733
+    },
+    {
+      "method": "PUT",
+      "path": "/api/prefs",
+      "canonical": "/api/prefs",
+      "handler": "put_prefs",
+      "line": 1739
+    },
+    {
+      "method": "GET",
+      "path": "/api/random",
+      "canonical": "/api/random",
+      "handler": "random_item",
+      "line": 1219
+    },
+    {
+      "method": "GET",
+      "path": "/api/search",
+      "canonical": "/api/search",
+      "handler": "search",
+      "line": 216
+    },
+    {
+      "method": "GET",
+      "path": "/api/tasks",
+      "canonical": "/api/tasks",
+      "handler": "list_tasks",
+      "line": 883
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks",
+      "canonical": "/api/tasks",
+      "handler": "add_task",
+      "line": 893
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/clear-done",
+      "canonical": "/api/tasks/clear-done",
+      "handler": "clear_done_tasks",
+      "line": 995
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/tasks/{task_id}",
+      "canonical": "/api/tasks/{}",
+      "handler": "remove_task",
+      "line": 917
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/tasks/{task_id}",
+      "canonical": "/api/tasks/{}",
+      "handler": "edit_task",
+      "line": 901
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/{task_id}/attachments",
+      "canonical": "/api/tasks/{}/attachments",
+      "handler": "add_task_attachment",
+      "line": 1049
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/tasks/{task_id}/attachments/{filename}",
+      "canonical": "/api/tasks/{}/attachments/{}",
+      "handler": "remove_task_attachment",
+      "line": 1062
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/{task_id}/restore",
+      "canonical": "/api/tasks/{}/restore",
+      "handler": "restore_task",
+      "line": 929
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/{task_id}/to-inbox",
+      "canonical": "/api/tasks/{}/to-inbox",
+      "handler": "task_to_inbox",
+      "line": 1122
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/{task_id}/to-library",
+      "canonical": "/api/tasks/{}/to-library",
+      "handler": "task_to_library",
+      "line": 1145
+    },
+    {
+      "method": "GET",
+      "path": "/api/tokens",
+      "canonical": "/api/tokens",
+      "handler": "list_tokens",
+      "line": 1930
+    },
+    {
+      "method": "POST",
+      "path": "/api/tokens",
+      "canonical": "/api/tokens",
+      "handler": "create_token",
+      "line": 1941
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/tokens/{token_id}",
+      "canonical": "/api/tokens/{}",
+      "handler": "revoke_token",
+      "line": 1950
+    },
+    {
+      "method": "GET",
+      "path": "/api/trash/zones",
+      "canonical": "/api/trash/zones",
+      "handler": "zones_trash",
+      "line": 938
+    },
+    {
+      "method": "POST",
+      "path": "/api/trash/zones/purge",
+      "canonical": "/api/trash/zones/purge",
+      "handler": "zones_trash_purge",
+      "line": 951
+    },
+    {
+      "method": "POST",
+      "path": "/api/trash/zones/purge-many",
+      "canonical": "/api/trash/zones/purge-many",
+      "handler": "zones_trash_purge_many",
+      "line": 985
+    },
+    {
+      "method": "POST",
+      "path": "/api/video/download",
+      "canonical": "/api/video/download",
+      "handler": "video_download_start",
+      "line": 1468
+    },
+    {
+      "method": "GET",
+      "path": "/api/video/download/{task_id}",
+      "canonical": "/api/video/download/{}",
+      "handler": "video_download_status",
+      "line": 1480
+    },
+    {
+      "method": "GET",
+      "path": "/api/webhooks",
+      "canonical": "/api/webhooks",
+      "handler": "list_webhooks",
+      "line": 1957
+    },
+    {
+      "method": "POST",
+      "path": "/api/webhooks",
+      "canonical": "/api/webhooks",
+      "handler": "add_webhook",
+      "line": 1962
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/webhooks/{hook_id}",
+      "canonical": "/api/webhooks/{}",
+      "handler": "remove_webhook",
+      "line": 1982
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/webhooks/{hook_id}",
+      "canonical": "/api/webhooks/{}",
+      "handler": "edit_webhook",
+      "line": 1971
+    },
+    {
+      "method": "GET",
+      "path": "/api/webhooks/{hook_id}/events",
+      "canonical": "/api/webhooks/{}/events",
+      "handler": "webhook_events",
+      "line": 2001
+    },
+    {
+      "method": "POST",
+      "path": "/api/webhooks/{hook_id}/test",
+      "canonical": "/api/webhooks/{}/test",
+      "handler": "test_webhook",
+      "line": 1989
+    },
+    {
+      "method": "GET",
+      "path": "/api/whoami",
+      "canonical": "/api/whoami",
+      "handler": "whoami",
+      "line": 1701
+    }
+  ],
+  "workerRoutes": [
+    {
+      "method": "POST",
+      "path": "/api/ai/config",
+      "canonical": "/api/ai/config",
+      "handler": "handleAiConfig",
+      "line": 193
+    },
+    {
+      "method": "GET",
+      "path": "/api/ai/status",
+      "canonical": "/api/ai/status",
+      "handler": "handleAiStatus",
+      "line": 192
+    },
+    {
+      "method": "GET",
+      "path": "/api/annotations",
+      "canonical": "/api/annotations",
+      "handler": "handleListAllAnnotations",
+      "line": 139
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/annotations/:ann_id",
+      "canonical": "/api/annotations/{}",
+      "handler": "handleDeleteAnnotation",
+      "line": 143
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/annotations/:ann_id",
+      "canonical": "/api/annotations/{}",
+      "handler": "handlePatchAnnotation",
+      "line": 142
+    },
+    {
+      "method": "GET",
+      "path": "/api/backup",
+      "canonical": "/api/backup",
+      "handler": "handleBackupStatus",
+      "line": 189
+    },
+    {
+      "method": "POST",
+      "path": "/api/backup/run",
+      "canonical": "/api/backup/run",
+      "handler": "handleBackupRun",
+      "line": 190
+    },
+    {
+      "method": "GET",
+      "path": "/api/clipboard",
+      "canonical": "/api/clipboard",
+      "handler": "handleListClipboard",
+      "line": 167
+    },
+    {
+      "method": "POST",
+      "path": "/api/clipboard",
+      "canonical": "/api/clipboard",
+      "handler": "handleCreateClipboard",
+      "line": 168
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/clipboard/:entry_id",
+      "canonical": "/api/clipboard/{}",
+      "handler": "handleDeleteClipboard",
+      "line": 169
+    },
+    {
+      "method": "POST",
+      "path": "/api/clipboard/:entry_id/restore",
+      "canonical": "/api/clipboard/{}/restore",
+      "handler": "handleRestoreClipboard",
+      "line": 170
+    },
+    {
+      "method": "GET",
+      "path": "/api/export",
+      "canonical": "/api/export",
+      "handler": "handleExport",
+      "line": 187
+    },
+    {
+      "method": "GET",
+      "path": "/api/feed.json",
+      "canonical": "/api/feed.json",
+      "handler": "handleFeedJson",
+      "line": 121
+    },
+    {
+      "method": "GET",
+      "path": "/api/feed.xml",
+      "canonical": "/api/feed.xml",
+      "handler": "handleFeedXml",
+      "line": 122
+    },
+    {
+      "method": "GET",
+      "path": "/api/files/:name",
+      "canonical": "/api/files/{}",
+      "handler": "handleGetFile",
+      "line": 196
+    },
+    {
+      "method": "GET",
+      "path": "/api/graph",
+      "canonical": "/api/graph",
+      "handler": "handleGraph",
+      "line": 137
+    },
+    {
+      "method": "POST",
+      "path": "/api/health/check",
+      "canonical": "/api/health/check",
+      "handler": "handleHealthCheck",
+      "line": 191
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/urls",
+      "canonical": "/api/import/urls",
+      "handler": "handleImportUrls",
+      "line": 188
+    },
+    {
+      "method": "GET",
+      "path": "/api/inbox",
+      "canonical": "/api/inbox",
+      "handler": "handleListInbox",
+      "line": 150
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox",
+      "canonical": "/api/inbox",
+      "handler": "handleCreateInbox",
+      "line": 151
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/delete-many",
+      "canonical": "/api/inbox/delete-many",
+      "handler": "handleInboxDeleteMany",
+      "line": 152
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/inbox/:entry_id",
+      "canonical": "/api/inbox/{}",
+      "handler": "handleDeleteInbox",
+      "line": 154
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/inbox/:entry_id",
+      "canonical": "/api/inbox/{}",
+      "handler": "handlePatchInbox",
+      "line": 153
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/:entry_id/file",
+      "canonical": "/api/inbox/{}/file",
+      "handler": "handleFileInbox",
+      "line": 156
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/:entry_id/restore",
+      "canonical": "/api/inbox/{}/restore",
+      "handler": "handleRestoreInbox",
+      "line": 155
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/:entry_id/to-task",
+      "canonical": "/api/inbox/{}/to-task",
+      "handler": "handleInboxToTask",
+      "line": 157
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/:entry_id/triage",
+      "canonical": "/api/inbox/{}/triage",
+      "handler": "handleInboxTriage",
+      "line": 158
+    },
+    {
+      "method": "GET",
+      "path": "/api/items",
+      "canonical": "/api/items",
+      "handler": "handleListItems",
+      "line": 125
+    },
+    {
+      "method": "POST",
+      "path": "/api/items",
+      "canonical": "/api/items",
+      "handler": "handleCreateItem",
+      "line": 126
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/bulk-delete",
+      "canonical": "/api/items/bulk-delete",
+      "handler": "handleBulkDeleteItems",
+      "line": 127
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/purge-many",
+      "canonical": "/api/items/purge-many",
+      "handler": "handlePurgeManyItems",
+      "line": 128
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/upload",
+      "canonical": "/api/items/upload",
+      "handler": "handleUploadFile",
+      "line": 129
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/items/:item_id",
+      "canonical": "/api/items/{}",
+      "handler": "handleDeleteItem",
+      "line": 131
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/items/:item_id",
+      "canonical": "/api/items/{}",
+      "handler": "handlePatchItem",
+      "line": 130
+    },
+    {
+      "method": "GET",
+      "path": "/api/items/:item_id/annotations",
+      "canonical": "/api/items/{}/annotations",
+      "handler": "handleListItemAnnotations",
+      "line": 140
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/:item_id/annotations",
+      "canonical": "/api/items/{}/annotations",
+      "handler": "handleCreateAnnotation",
+      "line": 141
+    },
+    {
+      "method": "GET",
+      "path": "/api/items/:item_id/reader",
+      "canonical": "/api/items/{}/reader",
+      "handler": "handleGetReader",
+      "line": 144
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/:item_id/reader/refresh",
+      "canonical": "/api/items/{}/reader/refresh",
+      "handler": "handleRefreshReader",
+      "line": 145
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/:item_id/restore",
+      "canonical": "/api/items/{}/restore",
+      "handler": "handleRestoreItem",
+      "line": 132
+    },
+    {
+      "method": "GET",
+      "path": "/api/items/:item_id/snapshot",
+      "canonical": "/api/items/{}/snapshot",
+      "handler": "handleGetSnapshot",
+      "line": 147
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/:item_id/snapshot",
+      "canonical": "/api/items/{}/snapshot",
+      "handler": "handleCreateSnapshot",
+      "line": 146
+    },
+    {
+      "method": "GET",
+      "path": "/api/link-suggest",
+      "canonical": "/api/link-suggest",
+      "handler": "handleLinkSuggest",
+      "line": 138
+    },
+    {
+      "method": "POST",
+      "path": "/api/login",
+      "canonical": "/api/login",
+      "handler": "handleLogin",
+      "line": 113
+    },
+    {
+      "method": "GET",
+      "path": "/api/prefs",
+      "canonical": "/api/prefs",
+      "handler": "handleGetPrefs",
+      "line": 175
+    },
+    {
+      "method": "PUT",
+      "path": "/api/prefs",
+      "canonical": "/api/prefs",
+      "handler": "handlePutPrefs",
+      "line": 176
+    },
+    {
+      "method": "GET",
+      "path": "/api/random",
+      "canonical": "/api/random",
+      "handler": "handleRandomItem",
+      "line": 136
+    },
+    {
+      "method": "GET",
+      "path": "/api/search",
+      "canonical": "/api/search",
+      "handler": "handleSearch",
+      "line": 135
+    },
+    {
+      "method": "GET",
+      "path": "/api/tasks",
+      "canonical": "/api/tasks",
+      "handler": "handleListTasks",
+      "line": 160
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks",
+      "canonical": "/api/tasks",
+      "handler": "handleCreateTask",
+      "line": 161
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/clear-done",
+      "canonical": "/api/tasks/clear-done",
+      "handler": "handleClearDoneTasks",
+      "line": 162
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/tasks/:task_id",
+      "canonical": "/api/tasks/{}",
+      "handler": "handleDeleteTask",
+      "line": 164
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/tasks/:task_id",
+      "canonical": "/api/tasks/{}",
+      "handler": "handlePatchTask",
+      "line": 163
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/:task_id/restore",
+      "canonical": "/api/tasks/{}/restore",
+      "handler": "handleRestoreTask",
+      "line": 165
+    },
+    {
+      "method": "GET",
+      "path": "/api/tokens",
+      "canonical": "/api/tokens",
+      "handler": "handleListTokens",
+      "line": 116
+    },
+    {
+      "method": "POST",
+      "path": "/api/tokens",
+      "canonical": "/api/tokens",
+      "handler": "handleCreateToken",
+      "line": 117
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/tokens/:token_id",
+      "canonical": "/api/tokens/{}",
+      "handler": "handleRevokeToken",
+      "line": 118
+    },
+    {
+      "method": "GET",
+      "path": "/api/trash/zones",
+      "canonical": "/api/trash/zones",
+      "handler": "handleZoneTrash",
+      "line": 172
+    },
+    {
+      "method": "POST",
+      "path": "/api/trash/zones/purge",
+      "canonical": "/api/trash/zones/purge",
+      "handler": "handlePurgeZoneTrash",
+      "line": 173
+    },
+    {
+      "method": "POST",
+      "path": "/api/trash/zones/purge-many",
+      "canonical": "/api/trash/zones/purge-many",
+      "handler": "handlePurgeZoneMany",
+      "line": 174
+    },
+    {
+      "method": "GET",
+      "path": "/api/webhooks",
+      "canonical": "/api/webhooks",
+      "handler": "handleListWebhooks",
+      "line": 179
+    },
+    {
+      "method": "POST",
+      "path": "/api/webhooks",
+      "canonical": "/api/webhooks",
+      "handler": "handleCreateWebhook",
+      "line": 180
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/webhooks/:hook_id",
+      "canonical": "/api/webhooks/{}",
+      "handler": "handleDeleteWebhook",
+      "line": 182
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/webhooks/:hook_id",
+      "canonical": "/api/webhooks/{}",
+      "handler": "handlePatchWebhook",
+      "line": 181
+    },
+    {
+      "method": "GET",
+      "path": "/api/webhooks/:hook_id/events",
+      "canonical": "/api/webhooks/{}/events",
+      "handler": "handleWebhookEvents",
+      "line": 184
+    },
+    {
+      "method": "POST",
+      "path": "/api/webhooks/:hook_id/test",
+      "canonical": "/api/webhooks/{}/test",
+      "handler": "handleTestWebhook",
+      "line": 183
+    },
+    {
+      "method": "GET",
+      "path": "/api/whoami",
+      "canonical": "/api/whoami",
+      "handler": "(anonymous handler)",
+      "line": 112
+    }
+  ],
+  "localOnlyCanonical": [
+    {
+      "method": "DELETE",
+      "path": "/api/auth"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/items/{}/attachments/{}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/tasks/{}/attachments/{}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cloud"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cloudflare/usage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health"
+    },
+    {
+      "method": "GET",
+      "path": "/api/imgbed"
+    },
+    {
+      "method": "GET",
+      "path": "/api/items/{}/readme"
+    },
+    {
+      "method": "GET",
+      "path": "/api/items/{}/zip"
+    },
+    {
+      "method": "GET",
+      "path": "/api/video/download/{}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/clipboard/{}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/login-config"
+    },
+    {
+      "method": "POST",
+      "path": "/api/backup/push"
+    },
+    {
+      "method": "POST",
+      "path": "/api/backup/webdav"
+    },
+    {
+      "method": "POST",
+      "path": "/api/backup/webdav/test"
+    },
+    {
+      "method": "POST",
+      "path": "/api/clipboard/delete-many"
+    },
+    {
+      "method": "POST",
+      "path": "/api/clipboard/{}/file"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cloud"
+    },
+    {
+      "method": "POST",
+      "path": "/api/cloud/restore"
+    },
+    {
+      "method": "POST",
+      "path": "/api/collect/url"
+    },
+    {
+      "method": "POST",
+      "path": "/api/imgbed"
+    },
+    {
+      "method": "POST",
+      "path": "/api/imgbed/test"
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/analyze"
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/bookmarks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/chrome"
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/commit"
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/github-stars"
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/parse"
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/file-many"
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/to-task-many"
+    },
+    {
+      "method": "POST",
+      "path": "/api/inbox/{}/attachments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{}/attachments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{}/enrich"
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{}/health-ignore"
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{}/to-inbox"
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{}/to-task"
+    },
+    {
+      "method": "POST",
+      "path": "/api/items/{}/use"
+    },
+    {
+      "method": "POST",
+      "path": "/api/organize/reset"
+    },
+    {
+      "method": "POST",
+      "path": "/api/organize/run"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/{}/attachments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/{}/to-inbox"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/{}/to-library"
+    },
+    {
+      "method": "POST",
+      "path": "/api/video/download"
+    }
+  ],
+  "models": {
+    "Item": {
+      "source": "hamster/models.py",
+      "line": 112,
+      "fields": [
+        {
+          "name": "id",
+          "annotation": "str",
+          "line": 115
+        },
+        {
+          "name": "type",
+          "annotation": "str",
+          "line": 116
+        },
+        {
+          "name": "title",
+          "annotation": "str",
+          "line": 117
+        },
+        {
+          "name": "content",
+          "annotation": "str",
+          "line": 118
+        },
+        {
+          "name": "tags",
+          "annotation": "list[str]",
+          "line": 119
+        },
+        {
+          "name": "note",
+          "annotation": "str",
+          "line": 120
+        },
+        {
+          "name": "meta",
+          "annotation": "dict",
+          "line": 121
+        },
+        {
+          "name": "lang",
+          "annotation": "str",
+          "line": 122
+        },
+        {
+          "name": "py_full",
+          "annotation": "str",
+          "line": 123
+        },
+        {
+          "name": "py_init",
+          "annotation": "str",
+          "line": 124
+        },
+        {
+          "name": "starred",
+          "annotation": "bool",
+          "line": 125
+        },
+        {
+          "name": "use_count",
+          "annotation": "int",
+          "line": 126
+        },
+        {
+          "name": "source",
+          "annotation": "str",
+          "line": 129
+        },
+        {
+          "name": "source_url",
+          "annotation": "str",
+          "line": 133
+        },
+        {
+          "name": "source_person",
+          "annotation": "str",
+          "line": 134
+        },
+        {
+          "name": "published_at",
+          "annotation": "str",
+          "line": 135
+        },
+        {
+          "name": "created_at",
+          "annotation": "str",
+          "line": 136
+        },
+        {
+          "name": "updated_at",
+          "annotation": "str",
+          "line": 137
+        },
+        {
+          "name": "deleted_at",
+          "annotation": "str | None",
+          "line": 140
+        }
+      ]
+    },
+    "Annotation": {
+      "source": "hamster/models.py",
+      "line": 153,
+      "fields": [
+        {
+          "name": "id",
+          "annotation": "str",
+          "line": 164
+        },
+        {
+          "name": "item_id",
+          "annotation": "str",
+          "line": 165
+        },
+        {
+          "name": "bidx",
+          "annotation": "int",
+          "line": 166
+        },
+        {
+          "name": "start",
+          "annotation": "int",
+          "line": 167
+        },
+        {
+          "name": "end",
+          "annotation": "int",
+          "line": 168
+        },
+        {
+          "name": "quote",
+          "annotation": "str",
+          "line": 169
+        },
+        {
+          "name": "color",
+          "annotation": "str",
+          "line": 170
+        },
+        {
+          "name": "note",
+          "annotation": "str",
+          "line": 171
+        },
+        {
+          "name": "created_at",
+          "annotation": "str",
+          "line": 172
+        },
+        {
+          "name": "updated_at",
+          "annotation": "str",
+          "line": 173
+        }
+      ]
+    },
+    "AnnotationIn": {
+      "source": "hamster/models.py",
+      "line": 176,
+      "fields": [
+        {
+          "name": "bidx",
+          "annotation": "int",
+          "line": 179
+        },
+        {
+          "name": "start",
+          "annotation": "int",
+          "line": 180
+        },
+        {
+          "name": "end",
+          "annotation": "int",
+          "line": 181
+        },
+        {
+          "name": "quote",
+          "annotation": "str",
+          "line": 182
+        },
+        {
+          "name": "color",
+          "annotation": "str",
+          "line": 183
+        },
+        {
+          "name": "note",
+          "annotation": "str",
+          "line": 184
+        }
+      ]
+    },
+    "AnnotationPatch": {
+      "source": "hamster/models.py",
+      "line": 187,
+      "fields": [
+        {
+          "name": "color",
+          "annotation": "str | None",
+          "line": 190
+        },
+        {
+          "name": "note",
+          "annotation": "str | None",
+          "line": 191
+        }
+      ]
+    },
+    "ItemIn": {
+      "source": "hamster/models.py",
+      "line": 194,
+      "fields": [
+        {
+          "name": "type",
+          "annotation": "str | None",
+          "line": 197
+        },
+        {
+          "name": "title",
+          "annotation": "str | None",
+          "line": 198
+        },
+        {
+          "name": "content",
+          "annotation": "str",
+          "line": 199
+        },
+        {
+          "name": "tags",
+          "annotation": "list[str]",
+          "line": 200
+        },
+        {
+          "name": "note",
+          "annotation": "str",
+          "line": 201
+        },
+        {
+          "name": "lang",
+          "annotation": "str",
+          "line": 202
+        },
+        {
+          "name": "starred",
+          "annotation": "bool",
+          "line": 203
+        },
+        {
+          "name": "force",
+          "annotation": "bool",
+          "line": 204
+        },
+        {
+          "name": "source",
+          "annotation": "str",
+          "line": 205
+        },
+        {
+          "name": "source_url",
+          "annotation": "str",
+          "line": 207
+        },
+        {
+          "name": "source_person",
+          "annotation": "str",
+          "line": 208
+        },
+        {
+          "name": "published_at",
+          "annotation": "str",
+          "line": 209
+        }
+      ]
+    },
+    "ItemPatch": {
+      "source": "hamster/models.py",
+      "line": 215,
+      "fields": [
+        {
+          "name": "type",
+          "annotation": "str | None",
+          "line": 218
+        },
+        {
+          "name": "title",
+          "annotation": "str | None",
+          "line": 219
+        },
+        {
+          "name": "content",
+          "annotation": "str | None",
+          "line": 220
+        },
+        {
+          "name": "tags",
+          "annotation": "list[str] | None",
+          "line": 221
+        },
+        {
+          "name": "note",
+          "annotation": "str | None",
+          "line": 222
+        },
+        {
+          "name": "lang",
+          "annotation": "str | None",
+          "line": 223
+        },
+        {
+          "name": "starred",
+          "annotation": "bool | None",
+          "line": 224
+        },
+        {
+          "name": "source_url",
+          "annotation": "str | None",
+          "line": 226
+        },
+        {
+          "name": "source_person",
+          "annotation": "str | None",
+          "line": 227
+        },
+        {
+          "name": "published_at",
+          "annotation": "str | None",
+          "line": 228
+        },
+        {
+          "name": "meta",
+          "annotation": "dict | None",
+          "line": 230
+        }
+      ]
+    },
+    "InboxEntry": {
+      "source": "hamster/zones.py",
+      "line": 26,
+      "fields": [
+        {
+          "name": "id",
+          "annotation": "str",
+          "line": 29
+        },
+        {
+          "name": "type",
+          "annotation": "str",
+          "line": 30
+        },
+        {
+          "name": "title",
+          "annotation": "str",
+          "line": 31
+        },
+        {
+          "name": "content",
+          "annotation": "str",
+          "line": 32
+        },
+        {
+          "name": "note",
+          "annotation": "str",
+          "line": 33
+        },
+        {
+          "name": "tags",
+          "annotation": "list[str]",
+          "line": 34
+        },
+        {
+          "name": "source_url",
+          "annotation": "str",
+          "line": 36
+        },
+        {
+          "name": "source_person",
+          "annotation": "str",
+          "line": 37
+        },
+        {
+          "name": "published_at",
+          "annotation": "str",
+          "line": 38
+        },
+        {
+          "name": "meta",
+          "annotation": "dict",
+          "line": 40
+        },
+        {
+          "name": "source",
+          "annotation": "str",
+          "line": 41
+        },
+        {
+          "name": "captured_at",
+          "annotation": "str",
+          "line": 42
+        },
+        {
+          "name": "deleted_at",
+          "annotation": "str | None",
+          "line": 43
+        }
+      ]
+    },
+    "Task": {
+      "source": "hamster/zones.py",
+      "line": 46,
+      "fields": [
+        {
+          "name": "id",
+          "annotation": "str",
+          "line": 49
+        },
+        {
+          "name": "title",
+          "annotation": "str",
+          "line": 50
+        },
+        {
+          "name": "type",
+          "annotation": "str",
+          "line": 51
+        },
+        {
+          "name": "note",
+          "annotation": "str",
+          "line": 52
+        },
+        {
+          "name": "content",
+          "annotation": "str",
+          "line": 53
+        },
+        {
+          "name": "tags",
+          "annotation": "list[str]",
+          "line": 54
+        },
+        {
+          "name": "attachments",
+          "annotation": "list[dict]",
+          "line": 57
+        },
+        {
+          "name": "due",
+          "annotation": "str | None",
+          "line": 58
+        },
+        {
+          "name": "type_locked",
+          "annotation": "bool",
+          "line": 60
+        },
+        {
+          "name": "status",
+          "annotation": "str",
+          "line": 61
+        },
+        {
+          "name": "order",
+          "annotation": "float",
+          "line": 63
+        },
+        {
+          "name": "done_at",
+          "annotation": "str | None",
+          "line": 64
+        },
+        {
+          "name": "source",
+          "annotation": "str",
+          "line": 65
+        },
+        {
+          "name": "source_url",
+          "annotation": "str",
+          "line": 67
+        },
+        {
+          "name": "source_person",
+          "annotation": "str",
+          "line": 68
+        },
+        {
+          "name": "published_at",
+          "annotation": "str",
+          "line": 69
+        },
+        {
+          "name": "meta",
+          "annotation": "dict",
+          "line": 71
+        },
+        {
+          "name": "created_at",
+          "annotation": "str",
+          "line": 72
+        },
+        {
+          "name": "updated_at",
+          "annotation": "str",
+          "line": 73
+        },
+        {
+          "name": "deleted_at",
+          "annotation": "str | None",
+          "line": 74
+        }
+      ]
+    },
+    "InboxIn": {
+      "source": "hamster/zones.py",
+      "line": 86,
+      "fields": [
+        {
+          "name": "content",
+          "annotation": "str",
+          "line": 89
+        },
+        {
+          "name": "title",
+          "annotation": "str",
+          "line": 90
+        },
+        {
+          "name": "note",
+          "annotation": "str",
+          "line": 91
+        },
+        {
+          "name": "tags",
+          "annotation": "list[str]",
+          "line": 92
+        },
+        {
+          "name": "type",
+          "annotation": "str | None",
+          "line": 94
+        },
+        {
+          "name": "source",
+          "annotation": "str",
+          "line": 95
+        },
+        {
+          "name": "source_url",
+          "annotation": "str",
+          "line": 97
+        },
+        {
+          "name": "source_person",
+          "annotation": "str",
+          "line": 98
+        },
+        {
+          "name": "published_at",
+          "annotation": "str",
+          "line": 99
+        },
+        {
+          "name": "force",
+          "annotation": "bool",
+          "line": 101
+        },
+        {
+          "name": "no_enrich",
+          "annotation": "bool",
+          "line": 104
+        },
+        {
+          "name": "meta",
+          "annotation": "dict | None",
+          "line": 108
+        }
+      ]
+    },
+    "InboxPatch": {
+      "source": "hamster/zones.py",
+      "line": 120,
+      "fields": [
+        {
+          "name": "title",
+          "annotation": "str | None",
+          "line": 121
+        },
+        {
+          "name": "content",
+          "annotation": "str | None",
+          "line": 122
+        },
+        {
+          "name": "type",
+          "annotation": "str | None",
+          "line": 123
+        },
+        {
+          "name": "note",
+          "annotation": "str | None",
+          "line": 124
+        },
+        {
+          "name": "tags",
+          "annotation": "list[str] | None",
+          "line": 125
+        },
+        {
+          "name": "source_url",
+          "annotation": "str | None",
+          "line": 127
+        },
+        {
+          "name": "source_person",
+          "annotation": "str | None",
+          "line": 128
+        },
+        {
+          "name": "published_at",
+          "annotation": "str | None",
+          "line": 129
+        },
+        {
+          "name": "meta",
+          "annotation": "dict | None",
+          "line": 131
+        }
+      ]
+    },
+    "TaskIn": {
+      "source": "hamster/zones.py",
+      "line": 144,
+      "fields": [
+        {
+          "name": "title",
+          "annotation": "str",
+          "line": 145
+        },
+        {
+          "name": "note",
+          "annotation": "str",
+          "line": 146
+        },
+        {
+          "name": "content",
+          "annotation": "str",
+          "line": 147
+        },
+        {
+          "name": "tags",
+          "annotation": "list[str]",
+          "line": 148
+        },
+        {
+          "name": "type",
+          "annotation": "str | None",
+          "line": 149
+        },
+        {
+          "name": "due",
+          "annotation": "str | None",
+          "line": 150
+        },
+        {
+          "name": "source",
+          "annotation": "str",
+          "line": 151
+        },
+        {
+          "name": "source_url",
+          "annotation": "str",
+          "line": 153
+        },
+        {
+          "name": "source_person",
+          "annotation": "str",
+          "line": 154
+        },
+        {
+          "name": "published_at",
+          "annotation": "str",
+          "line": 155
+        },
+        {
+          "name": "meta",
+          "annotation": "dict | None",
+          "line": 157
+        }
+      ]
+    },
+    "TaskPatch": {
+      "source": "hamster/zones.py",
+      "line": 162,
+      "fields": [
+        {
+          "name": "title",
+          "annotation": "str | None",
+          "line": 163
+        },
+        {
+          "name": "note",
+          "annotation": "str | None",
+          "line": 164
+        },
+        {
+          "name": "content",
+          "annotation": "str | None",
+          "line": 165
+        },
+        {
+          "name": "type",
+          "annotation": "str | None",
+          "line": 166
+        },
+        {
+          "name": "due",
+          "annotation": "str | None",
+          "line": 167
+        },
+        {
+          "name": "tags",
+          "annotation": "list[str] | None",
+          "line": 168
+        },
+        {
+          "name": "status",
+          "annotation": "str | None",
+          "line": 169
+        },
+        {
+          "name": "order",
+          "annotation": "float | None",
+          "line": 170
+        },
+        {
+          "name": "source_url",
+          "annotation": "str | None",
+          "line": 172
+        },
+        {
+          "name": "source_person",
+          "annotation": "str | None",
+          "line": 173
+        },
+        {
+          "name": "published_at",
+          "annotation": "str | None",
+          "line": 174
+        },
+        {
+          "name": "meta",
+          "annotation": "dict | None",
+          "line": 176
+        }
+      ]
+    }
+  },
+  "workerExplicitTables": [
+    {
+      "name": "items",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT"
+        },
+        {
+          "name": "type",
+          "type": "TEXT"
+        },
+        {
+          "name": "title",
+          "type": "TEXT"
+        },
+        {
+          "name": "content_hash",
+          "type": "TEXT"
+        },
+        {
+          "name": "starred",
+          "type": "INTEGER"
+        },
+        {
+          "name": "source",
+          "type": "TEXT"
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT"
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT"
+        },
+        {
+          "name": "deleted_at",
+          "type": "TEXT"
+        },
+        {
+          "name": "data",
+          "type": "TEXT"
+        }
+      ],
+      "source": "worker/migrations/0001_init.sql",
+      "line": 4
+    },
+    {
+      "name": "item_tags",
+      "columns": [
+        {
+          "name": "item_id",
+          "type": "TEXT"
+        },
+        {
+          "name": "tag",
+          "type": "TEXT"
+        }
+      ],
+      "source": "worker/migrations/0001_init.sql",
+      "line": 23
+    },
+    {
+      "name": "access_tokens",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT"
+        },
+        {
+          "name": "name",
+          "type": "TEXT"
+        },
+        {
+          "name": "token_hash",
+          "type": "TEXT"
+        },
+        {
+          "name": "scopes",
+          "type": "TEXT"
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT"
+        },
+        {
+          "name": "revoked_at",
+          "type": "TEXT"
+        }
+      ],
+      "source": "worker/migrations/0001_init.sql",
+      "line": 33
+    },
+    {
+      "name": "webhooks",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT"
+        },
+        {
+          "name": "active",
+          "type": "INTEGER"
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT"
+        },
+        {
+          "name": "data",
+          "type": "TEXT"
+        }
+      ],
+      "source": "worker/migrations/0001_init.sql",
+      "line": 45
+    },
+    {
+      "name": "webhook_events",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT"
+        },
+        {
+          "name": "webhook_id",
+          "type": "TEXT"
+        },
+        {
+          "name": "status",
+          "type": "TEXT"
+        },
+        {
+          "name": "next_retry",
+          "type": "INTEGER"
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT"
+        },
+        {
+          "name": "data",
+          "type": "TEXT"
+        }
+      ],
+      "source": "worker/migrations/0001_init.sql",
+      "line": 52
+    },
+    {
+      "name": "inbox",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT"
+        },
+        {
+          "name": "captured_at",
+          "type": "TEXT"
+        },
+        {
+          "name": "deleted_at",
+          "type": "TEXT"
+        },
+        {
+          "name": "data",
+          "type": "TEXT"
+        }
+      ],
+      "source": "worker/migrations/0001_init.sql",
+      "line": 64
+    },
+    {
+      "name": "tasks",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT"
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT"
+        },
+        {
+          "name": "deleted_at",
+          "type": "TEXT"
+        },
+        {
+          "name": "data",
+          "type": "TEXT"
+        }
+      ],
+      "source": "worker/migrations/0001_init.sql",
+      "line": 71
+    },
+    {
+      "name": "clipboard",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT"
+        },
+        {
+          "name": "captured_at",
+          "type": "TEXT"
+        },
+        {
+          "name": "deleted_at",
+          "type": "TEXT"
+        },
+        {
+          "name": "data",
+          "type": "TEXT"
+        }
+      ],
+      "source": "worker/migrations/0001_init.sql",
+      "line": 78
+    },
+    {
+      "name": "annotations",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT"
+        },
+        {
+          "name": "item_id",
+          "type": "TEXT"
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT"
+        },
+        {
+          "name": "data",
+          "type": "TEXT"
+        }
+      ],
+      "source": "worker/migrations/0001_init.sql",
+      "line": 85
+    },
+    {
+      "name": "kv_meta",
+      "columns": [
+        {
+          "name": "key",
+          "type": "TEXT"
+        },
+        {
+          "name": "value",
+          "type": "TEXT"
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT"
+        }
+      ],
+      "source": "worker/migrations/0001_init.sql",
+      "line": 95
+    }
+  ],
+  "localDocumentTables": [
+    "items",
+    "inbox",
+    "tasks",
+    "clipboard",
+    "access_tokens",
+    "webhooks",
+    "webhook_events",
+    "annotations"
+  ],
+  "sourceDeploymentReferenceOnly": {
+    "workerName": "hamster-nest",
+    "publicRoutes": [
+      "fav.blank8.win"
+    ],
+    "d1BindingNames": [
+      "DB"
+    ],
+    "r2BindingNames": [
+      "FILES"
+    ],
+    "cronExpressions": [
+      "*/5 * * * *"
+    ],
+    "productionDatabaseIdsAndTokensOmitted": true
+  },
+  "connectionVariableNames": {
+    "desktop": "HAMSTER_URL",
+    "mcp": "HAMSTER_API_URL",
+    "pythonCli": "HAMSTER_DATA_DIR selects local Store; HAMSTER_URL alone is not a remote CRUD adapter"
+  }
+}

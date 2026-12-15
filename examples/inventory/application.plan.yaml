@@ -1,0 +1,56 @@
+# 第二业务示例：证明框架与收藏、收件箱及仓鼠窝路由无关。
+specVersion: nicepro/v1alpha1
+kind: ApplicationDefinition
+metadata: {id: inventory-demo, stage: design-only}
+logicalSchemaVersion: 1
+requiredCapabilities: [atomicBatch, compareAndSwap]
+entities:
+  products:
+    table: products
+    primaryKey: id
+    fields:
+      id: {type: string, generated: uuid, writable: false}
+      sku: {type: string, required: true, unique: true}
+      name: {type: string, required: true}
+      attributes: {type: object, additionalProperties: true, default: {}}
+  warehouses:
+    table: warehouses
+    primaryKey: id
+    fields:
+      id: {type: string, generated: uuid, writable: false}
+      code: {type: string, required: true, unique: true}
+      name: {type: string, required: true}
+  stock:
+    table: stock
+    primaryKey: id
+    fields:
+      id: {type: string, generated: uuid, writable: false}
+      product_id: {type: string, required: true}
+      warehouse_id: {type: string, required: true}
+      quantity: {type: integer, minimum: 0, default: 0}
+    concurrency: {strategy: revision, storageColumn: np_revision, wire: etag}
+    relations:
+      product: {localField: product_id, target: products, targetField: id}
+      warehouse: {localField: warehouse_id, target: warehouses, targetField: id}
+operations:
+  product.list:
+    template: generic.list
+    entity: products
+    scopesAny: [inventory.read]
+  product.create:
+    template: generic.create
+    entity: products
+    scopesAny: [inventory.write]
+  stock.adjust:
+    handler: inventory.adjustStock
+    scopesAny: [inventory.write]
+    requires: [atomicBatch, compareAndSwap]
+routes:
+  - {method: GET, path: /inventory/products, operation: product.list}
+  - {method: POST, path: /inventory/products, operation: product.create}
+  - {method: POST, path: '/inventory/stock/:stock_id/adjust', operation: stock.adjust}
+plugins: [inventory.adjustStock]
+notes:
+  - 查询、迁移和插件由 P1/P8 实施；此配置不是已经可运行的库存应用。
+  - 调整库存必须使用数据库内条件和可靠幂等，避免读取后独立写入产生并发超扣。
+  - 支持本示例不能要求 core 增加 sku、warehouse 或库存专属分支。

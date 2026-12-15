@@ -1,0 +1,79 @@
+# 四个必需 Provider 档案。连接值均为引用，不包含生产库 ID 或真实密码。
+specVersion: nicepro/v1alpha1
+kind: DeploymentProfiles
+metadata: {id: hamsternest-test-profiles, stage: design-only}
+application: hamsternest
+profiles:
+  hamster-sqlite:
+    runtime: node
+    dataSource:
+      type: sql
+      provider: sqlite
+      connection: {fileRef: 'env:NICEPRO_SQLITE_FILE'}
+      options: {journalMode: WAL, foreignKeys: true, busyTimeoutMs: 5000}
+    fileStorage: {provider: filesystem, rootRef: 'env:NICEPRO_FILE_ROOT'}
+    jobs: {provider: node, enabled: true}
+  hamster-postgres:
+    runtime: node
+    dataSource:
+      type: sql
+      provider: postgres
+      connection: {connectionStringRef: 'env:NICEPRO_PG_DSN'}
+      options: {poolMax: 5, connectionTimeoutMs: 5000, statementTimeoutMs: 15000}
+    fileStorage: {provider: filesystem, rootRef: 'env:NICEPRO_FILE_ROOT'}
+    jobs: {provider: node, enabled: true}
+  hamster-libsql:
+    runtime: node
+    dataSource:
+      type: sql
+      provider: libsql
+      connection:
+        urlRef: 'env:NICEPRO_LIBSQL_URL'
+        authTokenRef: 'env:NICEPRO_LIBSQL_AUTH_TOKEN'
+      options: {requireRemote: true, batchMode: write}
+    fileStorage: {provider: filesystem, rootRef: 'env:NICEPRO_FILE_ROOT'}
+    jobs: {provider: node, enabled: true}
+  hamster-d1-binding:
+    runtime: workers
+    dataSource:
+      type: sql
+      provider: d1
+      transport: binding
+      connection: {bindingName: NICEPRO_DB}
+    fileStorage: {provider: r2, bindingName: NICEPRO_FILES}
+    jobs: {provider: workers-scheduled, enabled: true}
+  hamster-d1-rest:
+    runtime: node
+    dataSource:
+      type: sql
+      provider: d1
+      transport: rest
+      connection:
+        accountIdRef: 'env:NICEPRO_CF_ACCOUNT_ID'
+        databaseIdRef: 'env:NICEPRO_D1_TEST_DATABASE_ID'
+        apiTokenRef: 'env:NICEPRO_CF_D1_API_TOKEN'
+      capabilityPolicy: require-verified
+    fileStorage: {provider: filesystem, rootRef: 'env:NICEPRO_FILE_ROOT'}
+    jobs: {provider: node, enabled: true}
+  hamster-existing-api:
+    runtime: node
+    dataSource:
+      type: http
+      connector: hamster-legacy-http
+      definition: ./http-connector.plan.yaml
+    fileStorage: {provider: connector-managed}
+    jobs: {provider: remote-managed}
+
+activation:
+  profileIdRef: 'env:NICEPRO_ACTIVE_PROFILE'
+  mode: explicit
+  requireApplicationMatch: true
+  requireDatasetConfirmation: true
+  autoFailover: false
+  autoMigrate: false
+
+notes:
+  - D1 Binding 需要实施阶段的独立测试 wrangler 配置，禁止复用生产绑定。
+  - D1 REST 是同一 D1 Provider 的另一传输，不是第五种数据库。
+  - REST 原子批次未验证时应拒绝相应操作，不能冒用 Binding 能力报告。
+  - libSQL 测试 URL 不得为 file 或内存；新 Turso 引擎不能冒充 libSQL Server。

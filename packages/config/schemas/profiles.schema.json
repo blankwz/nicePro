@@ -1,0 +1,237 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nicepro.local/schemas/v1alpha1/profiles.schema.json",
+  "title": "NicePro DeploymentProfiles",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["specVersion", "kind", "metadata", "application", "profiles", "activation"],
+  "definitions": {
+    "secretRef": {
+      "type": "string",
+      "pattern": "^(env|binding|secret):[A-Za-z_][A-Za-z0-9_.-]{0,127}$"
+    },
+    "sqliteDataSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "provider", "connection"],
+      "properties": {
+        "type": { "const": "sql" },
+        "provider": { "const": "sqlite" },
+        "transport": { "const": "native-file" },
+        "connection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fileRef"],
+          "properties": {
+            "fileRef": { "$ref": "#/definitions/secretRef" }
+          }
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "journalMode": { "enum": ["WAL", "DELETE", "TRUNCATE"] },
+            "foreignKeys": { "type": "boolean" },
+            "busyTimeoutMs": { "type": "integer", "minimum": 0, "maximum": 60000 }
+          }
+        }
+      }
+    },
+    "postgresDataSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "provider", "connection"],
+      "properties": {
+        "type": { "const": "sql" },
+        "provider": { "const": "postgres" },
+        "transport": { "const": "tcp" },
+        "connection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["connectionStringRef"],
+          "properties": {
+            "connectionStringRef": { "$ref": "#/definitions/secretRef" }
+          }
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "poolMax": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "connectionTimeoutMs": { "type": "integer", "minimum": 100, "maximum": 60000 },
+            "statementTimeoutMs": { "type": "integer", "minimum": 100, "maximum": 300000 },
+            "sslMode": { "enum": ["disable", "require", "verify-full"] }
+          }
+        }
+      }
+    },
+    "libsqlDataSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "provider", "connection"],
+      "properties": {
+        "type": { "const": "sql" },
+        "provider": { "const": "libsql" },
+        "transport": { "const": "http-remote" },
+        "connection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["urlRef"],
+          "properties": {
+            "urlRef": { "$ref": "#/definitions/secretRef" },
+            "authTokenRef": { "$ref": "#/definitions/secretRef" }
+          }
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requireRemote": { "type": "boolean" },
+            "batchMode": { "enum": ["write", "read", "deferred"] },
+            "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 120000 }
+          }
+        }
+      }
+    },
+    "d1BindingDataSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "provider", "transport", "connection"],
+      "properties": {
+        "type": { "const": "sql" },
+        "provider": { "const": "d1" },
+        "transport": { "const": "binding" },
+        "connection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bindingName"],
+          "properties": {
+            "bindingName": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$" }
+          }
+        }
+      }
+    },
+    "d1RestDataSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "provider", "transport", "connection"],
+      "properties": {
+        "type": { "const": "sql" },
+        "provider": { "const": "d1" },
+        "transport": { "const": "rest" },
+        "connection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["accountIdRef", "databaseIdRef", "apiTokenRef"],
+          "properties": {
+            "accountIdRef": { "$ref": "#/definitions/secretRef" },
+            "databaseIdRef": { "$ref": "#/definitions/secretRef" },
+            "apiTokenRef": { "$ref": "#/definitions/secretRef" }
+          }
+        },
+        "capabilityPolicy": { "enum": ["require-verified"] }
+      }
+    },
+    "httpDataSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "connector", "definition"],
+      "properties": {
+        "type": { "const": "http" },
+        "connector": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,63}$" },
+        "definition": { "type": "string", "minLength": 1 }
+      }
+    }
+  },
+  "properties": {
+    "specVersion": { "const": "nicepro/v1alpha1" },
+    "kind": { "const": "DeploymentProfiles" },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,63}$" },
+        "stage": { "enum": ["design-only", "alpha", "beta", "production"] }
+      }
+    },
+    "application": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,63}$" },
+    "profiles": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["runtime", "dataSource"],
+        "properties": {
+          "runtime": { "enum": ["node", "workers"] },
+          "dataSource": {
+            "oneOf": [
+              { "$ref": "#/definitions/sqliteDataSource" },
+              { "$ref": "#/definitions/postgresDataSource" },
+              { "$ref": "#/definitions/libsqlDataSource" },
+              { "$ref": "#/definitions/d1BindingDataSource" },
+              { "$ref": "#/definitions/d1RestDataSource" },
+              { "$ref": "#/definitions/httpDataSource" }
+            ]
+          },
+          "connectors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["definition"],
+              "properties": {
+                "definition": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "fileStorage": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["provider"],
+            "properties": {
+              "provider": { "enum": ["filesystem", "r2", "connector-managed", "none"] },
+              "rootRef": { "$ref": "#/definitions/secretRef" },
+              "bindingName": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$" }
+            }
+          },
+          "jobs": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["provider"],
+            "properties": {
+              "provider": { "enum": ["node", "workers-scheduled", "remote-managed", "none"] },
+              "enabled": { "type": "boolean" }
+            }
+          },
+          "limits": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "maxRowsPerQuery": { "type": "integer", "minimum": 1, "maximum": 100000 },
+              "maxUploadBytes": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      }
+    },
+    "activation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profileIdRef", "mode"],
+      "properties": {
+        "profileIdRef": { "$ref": "#/definitions/secretRef" },
+        "mode": { "enum": ["explicit"] },
+        "requireApplicationMatch": { "type": "boolean" },
+        "requireDatasetConfirmation": { "type": "boolean" },
+        "autoFailover": { "const": false },
+        "autoMigrate": { "const": false }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "phase": "P6",
+  "status": "LOCAL_DONE_REMOTE_NOT_RUN",
+  "recordedAt": "2026-12-15T08:07:00.000Z",
+  "application": "@nicepro/app-hamsternest",
+  "routeDisposition": {
+    "file": "applications/hamsternest/route-disposition.json",
+    "workerBaselineTotal": 66,
+    "workerBaselineImplementedNative": 66,
+    "workerBaselineInProgress": 0,
+    "localOnlyTotal": 45,
+    "totalRoutesAccountedFor": 111
+  },
+  "verifiedBackends": {
+    "sqliteRealFile": "PASS (66/66 routes + extended client replay)",
+    "d1MiniflareWorkerd": "PASS (66/66 routes + extended client replay)",
+    "postgres16Docker": "PASS (66/66 routes + extended client replay)",
+    "libsqlSqldDocker": "PASS (66/66 routes + extended client replay)",
+    "liveIsolatedFastApiParity": "PASS (tests/compatibility/p6-live-fastapi-parity.test.ts: spawned G:\\AICODE\\202611_fav in isolated temp HAMSTER_DATA_DIR; verified StandardHttpConnector item.create/409/list, side-by-side parity, and nicePro independence after FastAPI stop; noted legacy FastAPI POST /api/items returns 200 vs nicePro 201)",
+    "remoteCloudflareD1Rest": "PASS (D1RestProvider verified on dedicated nicepro-isolated-test-d1)",
+    "remoteCloudflareWorkerHttps": "NOT_RUN (UND_ERR_CONNECT_TIMEOUT to *.workers.dev from host network without proxy)"
+  },
+  "remainingGaps": [
+    "Live HTTPS invocation of deployed Workers (*.workers.dev) for remote D1 Binding + R2 Binding requires network reachability to workers.dev (or custom route)"
+  ]
+}

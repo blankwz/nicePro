@@ -1,0 +1,23 @@
+{
+  "phase": "P3",
+  "status": "LOCAL_DONE_REMOTE_NOT_RUN",
+  "recordedAt": "2026-12-15T08:07:00.000Z",
+  "transports": [
+    {
+      "provider": "d1",
+      "transport": "d1-rest",
+      "remoteTarget": "Dedicated isolated Cloudflare D1 'nicepro-isolated-test-d1' (created & deleted cleanly, zero production DB touched)",
+      "remoteStatus": "PASS (tests/integration/p3-remote-d1-r2.test.ts: describe, DDL, Unicode/JSON/bool/int64 round-trip, atomicBatch UNSUPPORTED_CAPABILITY refusal)",
+      "writeTimeoutUnit": "PASS (COMMIT_UNKNOWN, retryable=false)"
+    },
+    {
+      "provider": "d1",
+      "transport": "d1-binding",
+      "localEngine": "REAL Miniflare 4.20260730.0 (workerd D1Database)",
+      "localStatus": "PASS (5/5 runSqlProviderContractSuite + Workers Hono runtime + 66-route HamsterNest + Inventory)",
+      "remoteWorkerDeploy": "PASS (deployed nicepro-isolated-test-worker bound to dedicated D1+R2 with neutral esbuild bundle, then deleted cleanly)",
+      "remoteWorkerHttpsInvoke": "NOT_RUN (UND_ERR_CONNECT_TIMEOUT to *.workers.dev from host network without proxy; D1 Binding remains verified on Miniflare workerd + remote D1 REST verified directly)"
+    }
+  ],
+  "workersBundleProbe": { "ok": true, "bundleBytes": 70837, "violations": 0 }
+}

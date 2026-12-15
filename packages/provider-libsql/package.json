@@ -1,0 +1,21 @@
+{
+  "name": "@nicepro/provider-libsql",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.14.0",
+    "@nicepro/config": "workspace:*",
+    "@nicepro/core": "workspace:*"
+  }
+}

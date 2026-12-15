@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "nicepro-workers-test",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "d1_databases": [
+    {
+      "binding": "NICEPRO_DB",
+      "database_name": "nicepro-test-d1-isolated",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "NICEPRO_FILES",
+      "bucket_name": "nicepro-test-r2-isolated"
+    }
+  ]
+}

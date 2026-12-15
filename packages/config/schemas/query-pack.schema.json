@@ -1,0 +1,105 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nicepro.local/schemas/v1alpha1/query-pack.schema.json",
+  "title": "NicePro QueryPack",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["specVersion", "kind", "metadata", "dialectAssignment", "queries"],
+  "properties": {
+    "specVersion": { "const": "nicepro/v1alpha1" },
+    "kind": { "const": "QueryPack" },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,63}$" },
+        "stage": { "enum": ["design-only", "alpha", "beta", "production"] }
+      }
+    },
+    "dialectAssignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sqlite", "postgres", "libsql", "d1"],
+      "properties": {
+        "sqlite": { "type": "string", "minLength": 1 },
+        "postgres": { "type": "string", "minLength": 1 },
+        "libsql": { "type": "string", "minLength": 1 },
+        "d1": { "type": "string", "minLength": 1 }
+      }
+    },
+    "queries": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["readOnly", "dialects"],
+        "properties": {
+          "readOnly": { "type": "boolean" },
+          "requires": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "atomicBatch",
+                "interactiveTransactions",
+                "compareAndSwap",
+                "jsonRead",
+                "streamingRows",
+                "blobValues",
+                "fullTextSearch",
+                "snapshotExport"
+              ]
+            }
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["type"],
+              "properties": {
+                "type": {
+                  "enum": [
+                    "text",
+                    "id",
+                    "int32",
+                    "int64",
+                    "decimal",
+                    "boolean",
+                    "json",
+                    "bytes",
+                    "instant",
+                    "date",
+                    "local_datetime"
+                  ]
+                },
+                "required": { "type": "boolean" }
+              }
+            }
+          },
+          "result": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "dialects": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sql"],
+              "properties": {
+                "sql": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

@@ -1,0 +1,149 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nicepro.local/schemas/v1alpha1/connector.schema.json",
+  "title": "NicePro ConnectorDefinition",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["specVersion", "kind", "metadata", "provider", "baseUrlRef", "requestPolicy", "capabilities", "operations"],
+  "definitions": {
+    "secretRef": {
+      "type": "string",
+      "pattern": "^(env|binding|secret):[A-Za-z_][A-Za-z0-9_.-]{0,127}$"
+    },
+    "capabilityState": {
+      "enum": ["supported", "unsupported", "unverified"]
+    }
+  },
+  "properties": {
+    "specVersion": { "const": "nicepro/v1alpha1" },
+    "kind": { "const": "ConnectorDefinition" },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,63}$" },
+        "stage": { "enum": ["design-only", "alpha", "beta", "production"] }
+      }
+    },
+    "provider": { "const": "http" },
+    "baseUrlRef": { "$ref": "#/definitions/secretRef" },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["none", "bearer", "header", "basic"] },
+        "tokenRef": { "$ref": "#/definitions/secretRef" },
+        "headerName": { "type": "string", "minLength": 1 }
+      }
+    },
+    "requestPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["timeoutMs", "writeRetry"],
+      "properties": {
+        "allowedHostsRef": { "$ref": "#/definitions/secretRef" },
+        "allowedHosts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 120000 },
+        "forwardIncomingCookies": { "const": false },
+        "forwardUnmappedHeaders": { "const": false },
+        "writeRetry": {
+          "oneOf": [
+            { "const": "disabled" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["maxAttempts", "requireIdempotencyKey"],
+              "properties": {
+                "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 5 },
+                "requireIdempotencyKey": { "const": true }
+              }
+            }
+          ]
+        },
+        "readRetry": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 5 },
+            "requireDeclaredReadOnly": { "const": true }
+          }
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "atomicBatch": { "$ref": "#/definitions/capabilityState" },
+        "interactiveTransactions": { "$ref": "#/definitions/capabilityState" },
+        "compareAndSwap": { "$ref": "#/definitions/capabilityState" },
+        "jsonRead": { "$ref": "#/definitions/capabilityState" },
+        "streamingRows": { "$ref": "#/definitions/capabilityState" },
+        "blobValues": { "$ref": "#/definitions/capabilityState" },
+        "fullTextSearch": { "$ref": "#/definitions/capabilityState" },
+        "snapshotExport": { "$ref": "#/definitions/capabilityState" }
+      }
+    },
+    "operations": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["request", "response"],
+        "properties": {
+          "request": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["method", "path"],
+            "properties": {
+              "method": { "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] },
+              "path": { "type": "string", "pattern": "^/" },
+              "readOnly": { "type": "boolean" },
+              "pathParams": { "type": "object", "additionalProperties": { "type": "string" } },
+              "queryParams": { "type": "object", "additionalProperties": { "type": "string" } },
+              "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+              "bodyFields": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+              "bodyPointer": { "type": "string", "pattern": "^/" }
+            }
+          },
+          "response": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "errors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["category"],
+              "properties": {
+                "category": {
+                  "enum": [
+                    "NOT_FOUND",
+                    "CONFLICT",
+                    "CONSTRAINT",
+                    "UNAUTHORIZED",
+                    "RATE_LIMITED",
+                    "TIMEOUT",
+                    "UNAVAILABLE",
+                    "VALIDATION_ERROR",
+                    "INTERNAL_ERROR"
+                  ]
+                },
+                "reason": { "type": "string" },
+                "keepFields": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

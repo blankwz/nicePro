@@ -1,0 +1,57 @@
+{
+  "recordedAt": "2026-12-01T23:15:36.095Z",
+  "nodeVersion": "v22.20.0",
+  "packageManager": "pnpm@10.28.0",
+  "dependencies": [
+    {
+      "name": "ajv",
+      "version": "8.20.0",
+      "license": "MIT"
+    },
+    {
+      "name": "yaml",
+      "version": "2.9.1",
+      "license": "ISC"
+    },
+    {
+      "name": "hono",
+      "version": "4.13.23",
+      "license": "MIT"
+    },
+    {
+      "name": "@hono/node-server",
+      "version": "1.19.19",
+      "license": "MIT"
+    },
+    {
+      "name": "better-sqlite3",
+      "version": "11.10.0",
+      "license": "MIT"
+    },
+    {
+      "name": "pg",
+      "version": "8.23.1",
+      "license": "MIT"
+    },
+    {
+      "name": "@libsql/client",
+      "version": "0.14.0",
+      "license": "MIT"
+    },
+    {
+      "name": "typescript",
+      "version": "5.9.3",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "vitest",
+      "version": "3.2.7",
+      "license": "MIT"
+    },
+    {
+      "name": "esbuild",
+      "version": "0.25.12",
+      "license": "MIT"
+    }
+  ]
+}

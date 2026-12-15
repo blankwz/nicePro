@@ -1,0 +1,58 @@
+specVersion: nicepro/v1alpha1
+kind: ConnectorDefinition
+metadata: {id: hamster-legacy-http, stage: design-only}
+provider: http
+baseUrlRef: 'env:NICEPRO_LEGACY_API_URL'
+auth:
+  type: bearer
+  tokenRef: 'env:NICEPRO_LEGACY_APP_TOKEN'
+requestPolicy:
+  allowedHostsRef: 'env:NICEPRO_LEGACY_ALLOWED_HOSTS'
+  timeoutMs: 15000
+  forwardIncomingCookies: false
+  forwardUnmappedHeaders: false
+  writeRetry: disabled
+  readRetry: {maxAttempts: 2, requireDeclaredReadOnly: true}
+capabilities:
+  atomicBatch: unsupported
+  snapshotExport: unsupported
+  # CAS 需按具体旧端点和 If-Match 行为验证，不能由 PATCH 方法推断。
+  compareAndSwap: unverified
+
+operations:
+  item.list:
+    request: {method: GET, path: /api/items, readOnly: true}
+    response: {itemsPointer: /items}
+  item.create:
+    request:
+      method: POST
+      path: /api/items
+      bodyFields: [type, title, content, tags, note, lang, starred, force, source, source_url, source_person, published_at]
+    response: {itemPointer: /item}
+    errors:
+      '409': {category: CONFLICT, keepFields: [duplicate_of, title]}
+      '401': {category: UNAUTHORIZED}
+      '403': {category: UNAUTHORIZED, reason: insufficient-scope}
+  item.patch:
+    request:
+      method: PATCH
+      path: '/api/items/{item_id}'
+      pathParams: {item_id: /input/id}
+      headers: {If-Match: /input/expectedVersion}
+      bodyPointer: /input/patch
+    response: {itemPointer: /item}
+    errors:
+      '409': {category: CONFLICT, keepFields: [detail, current]}
+      '404': {category: NOT_FOUND}
+  inbox.create:
+    request:
+      method: POST
+      path: /api/inbox
+      bodyFields: [content, title, note, tags, type, source, no_enrich, meta]
+    response: {itemPointer: /item}
+
+notes:
+  - 源系统缺省值、分页和响应差异必须由 P4 增补契约；此文件仅为语法及少量端点示例。
+  - 缺失的 If-Match 不发送空头；字段路径不存在和显式 null 应分别处理。
+  - 测试用 no_enrich 或受控抓取 fixture，避免触发真实外部富化。
+  - 不把管理员 Cloudflare API Token 配置到业务 Bearer 位置。

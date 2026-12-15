@@ -1,0 +1,31 @@
+# Isolated test services for nicePro P2/P6/P7/P8 verification.
+# Never connects to any production database or HamsterNest data directory.
+services:
+  postgres-test:
+    image: postgres:16-alpine
+    container_name: nicepro-pg-test
+    environment:
+      POSTGRES_USER: nicepro_test
+      POSTGRES_PASSWORD: nicepro_test_password
+      POSTGRES_DB: nicepro_test
+    ports:
+      - "55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nicepro_test -d nicepro_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  libsql-sqld-test:
+    image: ghcr.io/tursodatabase/libsql-server:latest
+    container_name: nicepro-sqld-test
+    environment:
+      SQLD_NODE: primary
+    ports:
+      - "18080:8080"
+    healthcheck:
+      # libsql-server image ships without wget/curl; probe the HTTP port via bash /dev/tcp.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 2s
+      timeout: 3s
+      retries: 15

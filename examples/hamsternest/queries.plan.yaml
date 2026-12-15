@@ -1,0 +1,56 @@
+# 示例查询针对 nicePro 拟定的新 schema；不直接在原仓鼠窝数据库执行。
+specVersion: nicepro/v1alpha1
+kind: QueryPack
+metadata: {id: hamster-queries, stage: design-only}
+dialectAssignment:
+  sqlite: sqlite-family
+  libsql: sqlite-family
+  d1: sqlite-family
+  postgres: postgres
+queries:
+  item.byId:
+    readOnly: true
+    parameters:
+      id: {type: text, required: true}
+    result: {entity: items, documentColumn: data}
+    dialects:
+      sqlite-family:
+        sql: SELECT id, data, np_revision FROM items WHERE id = :id AND deleted_at IS NULL
+      postgres:
+        sql: SELECT id, data, np_revision FROM items WHERE id = :id AND deleted_at IS NULL
+  item.compareUpdate:
+    readOnly: false
+    requires: [compareAndSwap]
+    parameters:
+      id: {type: text, required: true}
+      title: {type: text, required: true}
+      updatedAt: {type: instant, required: true}
+      document: {type: json, required: true}
+      expectedRevision: {type: int64, required: true}
+    result: {affectedRows: true, zeroRows: CONFLICT}
+    dialects:
+      sqlite-family:
+        sql: >-
+          UPDATE items SET title = :title, updated_at = :updatedAt,
+          data = :document, np_revision = np_revision + 1
+          WHERE id = :id AND np_revision = :expectedRevision
+      postgres:
+        sql: >-
+          UPDATE items SET title = :title, updated_at = :updatedAt,
+          data = CAST(:document AS jsonb), np_revision = np_revision + 1
+          WHERE id = :id AND np_revision = :expectedRevision
+  task.updatedAt:
+    readOnly: true
+    parameters:
+      id: {type: text, required: true}
+    dialects:
+      sqlite-family:
+        sql: SELECT json_extract(data, '$.updated_at') AS updated_at FROM tasks WHERE id = :id
+      postgres:
+        sql: SELECT data ->> 'updated_at' AS updated_at FROM tasks WHERE id = :id
+
+notes:
+  - 编译器把命名参数转成各驱动绑定，不允许替换字符串字面量中的冒号或问号。
+  - result.zeroRows 仅描述单条 CAS；不能在多语句提交后再假装回滚。
+  - 示例更新只演示语法，实际 item.update 还要同步其他索引列、标签和事件。
+  - 实施时补齐迁移 DDL、完整查询和兼容测试，不直接复用旧 D1 Binding 接口形状。

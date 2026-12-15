@@ -1,0 +1,125 @@
+# 设计草案，不是已经能运行的框架配置；由 P0 定义 Schema，P6 补齐全部操作。
+specVersion: nicepro/v1alpha1
+kind: ApplicationDefinition
+metadata:
+  id: hamsternest
+  stage: design-only
+logicalSchemaVersion: 1
+compatibility:
+  defaultProfile: cloud-compat-v1
+  profiles: [cloud-compat-v1, local-compat-v1]
+  sourceInventory: ../../references/hamsternest-source-inventory.json
+  requiredRouteBaseline: worker
+queryPack: ./queries.plan.yaml
+requiredCapabilities: [atomicBatch, compareAndSwap, jsonRead]
+
+entities:
+  items:
+    table: items
+    primaryKey: id
+    documentColumn: data
+    indexedFields: [type, title, content_hash, starred, source, created_at, updated_at, deleted_at]
+    softDeleteField: deleted_at
+    concurrency:
+      strategy: revision
+      storageColumn: np_revision
+      wire: etag
+      legacyIfMatch: application-plugin
+    fields:
+      id: {type: string, generated: uuid, writable: false}
+      type: {type: string, default: link}
+      title: {type: string, default: ''}
+      content: {type: string, default: ''}
+      tags: {type: array, items: {type: string}, default: []}
+      note: {type: string, default: ''}
+      meta: {type: object, additionalProperties: true, default: {}}
+      lang: {type: string, default: ''}
+      py_full: {type: string, default: ''}
+      py_init: {type: string, default: ''}
+      starred: {type: boolean, default: false}
+      use_count: {type: integer, minimum: 0, default: 0}
+      source: {type: string, default: web}
+      source_url: {type: string, default: ''}
+      source_person: {type: string, default: ''}
+      published_at: {type: string, legacyFormat: local-datetime-or-empty}
+      created_at: {type: string, format: date-time, writable: false}
+      updated_at: {type: string, format: date-time, writable: false}
+      deleted_at: {type: [string, 'null'], default: null}
+  inbox:
+    table: inbox
+    primaryKey: id
+    documentColumn: data
+    schemaFrom: extracted-model:InboxEntry
+    softDeleteField: deleted_at
+  tasks:
+    table: tasks
+    primaryKey: id
+    documentColumn: data
+    schemaFrom: extracted-model:Task
+    softDeleteField: deleted_at
+  clipboard:
+    table: clipboard
+    primaryKey: id
+    documentColumn: data
+    schemaFrom: extracted-model:InboxEntry
+    softDeleteField: deleted_at
+  annotations:
+    table: annotations
+    primaryKey: id
+    documentColumn: data
+    schemaFrom: extracted-model:Annotation
+    relations:
+      item: {localField: item_id, target: items, targetField: id}
+  preferences:
+    table: kv_meta
+    access: named-operations-only
+    keyAllowlist: [prefs]
+  accessTokens:
+    table: access_tokens
+    access: management-only
+    secretFields: [token_hash]
+  webhooks:
+    table: webhooks
+    documentColumn: data
+    access: management-only
+  webhookEvents:
+    table: webhook_events
+    documentColumn: data
+    access: management-only
+
+operations:
+  item.get:
+    query: item.byId
+    scopesAny: [read]
+    output: {envelope: item}
+  item.update:
+    handler: hamsternest.updateItem
+    scopesAny: [write]
+    requires: [compareAndSwap, atomicBatch]
+  inbox.triage:
+    handler: hamsternest.triage
+    scopesAny: [write]
+    requires: [atomicBatch]
+  feed.json:
+    handler: hamsternest.feedJson
+    scopesAny: [read, feed]
+
+routes:
+  - {method: GET, path: '/api/items/:item_id', operation: item.get, status: planned-extension}
+  - {method: PATCH, path: '/api/items/:item_id', operation: item.update}
+  - {method: POST, path: '/api/inbox/:entry_id/triage', operation: inbox.triage}
+  - {method: GET, path: /api/feed.json, operation: feed.json}
+
+plugins:
+  # 只有 ID 设计，实施时在应用包注册；禁止移入 core。
+  - hamsternest.updateItem
+  - hamsternest.triage
+  - hamsternest.feedJson
+  - hamsternest.normalizeSource
+  - hamsternest.legacyAuth
+
+notes:
+  - schemaFrom 必须在 P6 展开为版本化 Schema，不能依赖运行时导入 Python 源码。
+  - routes 这里只演示映射语法，完整 66 条基线和 45 条扩展归类以提取快照为准。
+  - np_revision 是 nicePro 新物理 schema 的设计，不是旧仓鼠窝现有列。
+  - 不允许在 API 响应或日志中公开管理资源的哈希和秘密字段。

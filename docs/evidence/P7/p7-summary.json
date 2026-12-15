@@ -1,0 +1,25 @@
+{
+  "phase": "P7",
+  "status": "LOCAL_DONE_REMOTE_NOT_RUN",
+  "recordedAt": "2026-12-03T03:59:00.000Z",
+  "migrationMatrix": {
+    "directedPairsExecuted": 12,
+    "sameDatabaseRestoreExecuted": 4,
+    "engines": [
+      "sqlite (real file)",
+      "postgres (Docker 16-alpine)",
+      "libsql (Docker remote sqld)",
+      "d1 (Miniflare workerd)"
+    ],
+    "status": "PASS (all 12 directed cross-engine pairs + all 4 same-DB restores produced identical canonicalDigest and verified attachment SHA-256)",
+    "preflightAndCheckpointResume": "PASS (planMigration dataset confirmation + mid-import crash leaves source intact + resume completes with identical canonicalDigest)",
+    "integrityGuards": "PASS (tampered NDJSON, wrong appId, duplicate exportId all rejected)",
+    "remoteCloudflareD1AndR2": "NOT_RUN (no dedicated remote Cloudflare credentials)"
+  },
+  "consoleAndCli": {
+    "consoleFilePersistenceAcrossRestart": "PASS (FileBackedConsoleService atomic JSON state, strips raw secrets)",
+    "consoleAdminScopeMaintenanceAndInteractiveUi": "PASS (nicepro.admin scope, maintenance mode toggle, /admin/migrations/verify, interactive HTML forms for 4 SQL providers + separate HTTP connector)",
+    "cliSubcommands": "PASS (config validate, migrate verify|plan|export|import, profile list|activate, doctor)"
+  },
+  "command": "pnpm build && pnpm typecheck && pnpm test (59/59 PASS with PG+sqld; 43 passed | 16 skipped local-only) && pnpm probe:workers"
+}

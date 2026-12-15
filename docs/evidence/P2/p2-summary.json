@@ -1,0 +1,24 @@
+{
+  "phase": "P2",
+  "status": "DONE",
+  "recordedAt": "2026-12-03T02:53:10.000Z",
+  "providers": [
+    {
+      "provider": "postgres",
+      "transport": "tcp",
+      "driver": "pg@8.23.1",
+      "target": "postgres:16-alpine (docker-compose.test.yml, port 55432)",
+      "unitMockStatus": "PASS (2/2)",
+      "realBackendStatus": "PASS (5/5 runSqlProviderContractSuite)"
+    },
+    {
+      "provider": "libsql",
+      "transport": "http-remote",
+      "driver": "@libsql/client@0.14.0",
+      "target": "ghcr.io/tursodatabase/libsql-server:latest (docker-compose.test.yml, port 18080)",
+      "unitMockStatus": "PASS (2/2)",
+      "realBackendStatus": "PASS (5/5 runSqlProviderContractSuite)"
+    }
+  ],
+  "command": "vitest run tests/integration/p2-pg-libsql.test.ts -> 14/14 passed (exit 0)"
+}

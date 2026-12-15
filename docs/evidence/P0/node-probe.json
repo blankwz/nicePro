@@ -1,0 +1,16 @@
+﻿{
+  "ok": true,
+  "platform": "win32",
+  "arch": "x64",
+  "nodeVersion": "v22.20.0",
+  "sqlite": {
+    "driver": "better-sqlite3",
+    "sqliteVersion": "3.49.2",
+    "journalMode": "wal",
+    "rollbackVerified": true
+  },
+  "driversLoaded": {
+    "pgPoolConstructor": true,
+    "libsqlCreateClient": true
+  }
+}

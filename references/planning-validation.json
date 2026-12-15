@@ -1,0 +1,28 @@
+{
+  "scope": "Planning documents and configuration drafts only; no framework/runtime/database test.",
+  "routeSummary": {
+    "local": 111,
+    "worker": 66,
+    "commonShape": 66,
+    "localOnly": 45,
+    "workerOnly": 0
+  },
+  "files": 19,
+  "brokenLocalLinks": [],
+  "yaml": {
+    "available": true,
+    "files": 5,
+    "errors": []
+  },
+  "checks": {
+    "allFourSqlProvidersDeclared": true,
+    "httpConnectorSeparate": true,
+    "examples/hamsternest/application.plan.yaml:handlerIdsDeclared": true,
+    "examples/hamsternest/application.plan.yaml:routesReferenceOperations": true,
+    "examples/inventory/application.plan.yaml:handlerIdsDeclared": true,
+    "examples/inventory/application.plan.yaml:routesReferenceOperations": true,
+    "queryParametersDeclared": true,
+    "allEnvironmentReferencesInTemplate": true,
+    "noRealTokenPattern": true
+  }
+}

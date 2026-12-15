@@ -1,0 +1,16 @@
+{
+  "phase": "P4",
+  "status": "DONE",
+  "recordedAt": "2026-12-01T23:29:12.000Z",
+  "connector": "@nicepro/connector-http",
+  "verified": {
+    "allowedHostsEnforcement": true,
+    "allowlistedBodyFields": true,
+    "cookieAndUnmappedHeaderBlocked": true,
+    "status409KeepFields": true,
+    "status401And429Mapped": true,
+    "patchMissingVsNull": true,
+    "paginationDuplicateCursorTermination": true,
+    "sqlPrimaryPlusAuxiliaryConnector": true
+  }
+}
