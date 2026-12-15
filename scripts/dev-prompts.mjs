@@ -40,6 +40,20 @@ const kernel = createPromptsKernel({
   profileRevision: "rev-1",
 });
 const consoleService = new FileBackedConsoleService(consoleStatePath, async () => sqlite.describe());
+if ((await consoleService.listProfiles()).length === 0) {
+  await consoleService.saveProfile({
+    id: "sqlite-prompts",
+    appId: "prompts-vault",
+    kind: "sql",
+    provider: "sqlite",
+    transport: "file",
+    datasetId: "prompts-dev-sqlite",
+    secretRef: "env:NICEPRO_DATA_DIR",
+    secretConfigured: true,
+  });
+  await consoleService.diagnoseProfile("sqlite-prompts");
+  await consoleService.activateProfile("sqlite-prompts", "prompts-dev-sqlite");
+}
 
 const rootApp = new Hono();
 rootApp.route("/", createConsoleApp({ service: consoleService, authVerifier }));
@@ -58,9 +72,9 @@ try {
 }
 
 console.log(`nicePro Prompts Vault dev server listening on ${server.url}`);
-console.log(`  API health : ${server.url}/health`);
-console.log(`  Console UI : ${server.url}/console`);
-console.log(`  Data dir   : ${dataDir}`);
+console.log(`  一键打开控制台 : ${server.url}/console?token=${devToken}`);
+console.log(`  API health    : ${server.url}/health`);
+console.log(`  Data dir      : ${dataDir}`);
 if (!process.env.NICEPRO_API_TOKEN) {
   console.log(`  Dev token  : ${devToken} (ephemeral; pass NICEPRO_API_TOKEN to customize)`);
 }

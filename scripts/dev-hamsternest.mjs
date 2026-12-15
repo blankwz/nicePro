@@ -55,6 +55,20 @@ const kernel = createHamsterNestKernel({
 });
 
 const consoleService = new FileBackedConsoleService(consoleStatePath, async () => sqlite.describe());
+if ((await consoleService.listProfiles()).length === 0) {
+  await consoleService.saveProfile({
+    id: "sqlite-local",
+    appId: "hamsternest",
+    kind: "sql",
+    provider: "sqlite",
+    transport: "file",
+    datasetId: "hamsternest-dev-sqlite",
+    secretRef: "env:NICEPRO_DATA_DIR",
+    secretConfigured: true,
+  });
+  await consoleService.diagnoseProfile("sqlite-local");
+  await consoleService.activateProfile("sqlite-local", "hamsternest-dev-sqlite");
+}
 const apiApp = createKernelHttpApp({ kernel, authVerifier });
 const consoleApp = createConsoleApp({ service: consoleService, authVerifier });
 
@@ -74,9 +88,9 @@ try {
   throw err;
 }
 console.log(`nicePro HamsterNest dev server listening on ${server.url}`);
-console.log(`  API health : ${server.url}/health`);
-console.log(`  Console UI : ${server.url}/console`);
-console.log(`  Data dir   : ${dataDir} (isolated, never touches G:\\AICODE\\202611_fav\\data)`);
+console.log(`  一键打开控制台 : ${server.url}/console?token=${devToken}`);
+console.log(`  API health    : ${server.url}/health`);
+console.log(`  Data dir      : ${dataDir} (isolated, never touches G:\\AICODE\\202611_fav\\data)`);
 if (!process.env.NICEPRO_API_TOKEN) {
   console.log(`  Dev token  : ${devToken} (ephemeral; pass NICEPRO_API_TOKEN to customize)`);
 }

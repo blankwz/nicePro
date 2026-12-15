@@ -295,146 +295,474 @@ function renderConsoleHtml(): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>nicePro Admin Console</title>
+  <title>nicePro · 通用数据底座控制台</title>
   <style>
-    :root { --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --ok:#22c55e; --err:#ef4444; }
-    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
-    main { max-width:980px; margin:0 auto; padding:24px; display:grid; gap:20px; }
-    section { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:18px; }
-    h1,h2,h3 { margin:0 0 12px; }
-    .row { display:flex; flex-wrap:wrap; gap:10px; align-items:end; margin-bottom:10px; }
-    label { display:flex; flex-direction:column; font-size:13px; color:var(--muted); gap:4px; }
-    input,select { background:#0f172a; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:7px 10px; min-width:160px; }
-    button { background:var(--accent); color:#0f172a; border:none; border-radius:6px; padding:8px 14px; font-weight:600; cursor:pointer; }
-    button.secondary { background:#334155; color:var(--text); }
-    pre { background:#0b1220; border:1px solid var(--border); border-radius:6px; padding:10px; overflow:auto; font-size:12px; }
-    table { width:100%; border-collapse:collapse; font-size:13px; }
-    th,td { border-bottom:1px solid var(--border); text-align:left; padding:8px; }
-    .badge { padding:2px 8px; border-radius:999px; font-size:12px; }
-    .ok { background:rgba(34,197,94,.2); color:var(--ok); }
-    .warn { background:rgba(239,68,68,.2); color:var(--err); }
+    :root {
+      --bg:#f8fafc; --surface:#ffffff; --border:#e2e8f0; --text:#0f172a; --muted:#64748b;
+      --accent:#2563eb; --accent-soft:#eff6ff; --ok:#16a34a; --ok-soft:#f0fdf4;
+      --warn:#d97706; --warn-soft:#fffbeb; --err:#dc2626; --err-soft:#fef2f2;
+      --radius:14px; --shadow:0 1px 3px rgba(15,23,42,.06), 0 4px 16px rgba(15,23,42,.04);
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
+    .wrap { max-width:1040px; margin:0 auto; padding:28px 20px 64px; }
+    header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:16px; margin-bottom:22px; }
+    .brand h1 { margin:0; font-size:22px; letter-spacing:-.02em; display:flex; align-items:center; gap:10px; }
+    .brand p { margin:4px 0 0; font-size:14px; color:var(--muted); }
+    .pill { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:600; }
+    .pill.ok { background:var(--ok-soft); color:var(--ok); }
+    .pill.warn { background:var(--warn-soft); color:var(--warn); }
+    .pill.neutral { background:#f1f5f9; color:var(--muted); }
+    .auth-bar { display:flex; align-items:center; gap:8px; background:var(--surface); border:1px solid var(--border); padding:6px 10px; border-radius:10px; box-shadow:var(--shadow); }
+    .auth-bar input { border:none; outline:none; background:transparent; font-size:13px; width:190px; color:var(--text); }
+    button { background:var(--accent); color:#fff; border:none; border-radius:8px; padding:8px 14px; font-size:13px; font-weight:600; cursor:pointer; transition:opacity .15s; }
+    button:hover { opacity:.9; }
+    button.ghost { background:#f1f5f9; color:var(--text); }
+    button.ok-btn { background:var(--ok); }
+    button.sm { padding:6px 10px; font-size:12px; }
+
+    /* Visual Architecture Map */
+    .arch-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:20px; box-shadow:var(--shadow); margin-bottom:22px; }
+    .arch-title { display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; }
+    .arch-title h2 { margin:0; font-size:15px; color:var(--muted); font-weight:600; }
+    .arch-flow { display:grid; grid-template-columns:1fr auto 1fr auto 1fr; gap:12px; align-items:center; }
+    .node { border:1px solid var(--border); border-radius:12px; padding:14px 16px; background:#f8fafc; }
+    .node.active { border-color:var(--ok); background:var(--ok-soft); }
+    .node.core { border-color:#bfdbfe; background:var(--accent-soft); }
+    .node-k { font-size:11px; font-weight:700; text-transform:uppercase; color:var(--muted); letter-spacing:.04em; }
+    .node-v { font-size:16px; font-weight:700; margin:4px 0; }
+    .node-d { font-size:12px; color:var(--muted); }
+    .arrow { font-size:20px; color:#94a3b8; text-align:center; user-select:none; }
+    @media (max-width:760px) { .arch-flow { grid-template-columns:1fr; } .arrow { transform:rotate(90deg); } }
+
+    /* Tabs */
+    .tabs { display:flex; gap:8px; margin-bottom:18px; border-bottom:1px solid var(--border); padding-bottom:10px; }
+    .tab { background:transparent; color:var(--muted); border-radius:8px; padding:8px 16px; font-weight:600; }
+    .tab.active { background:var(--accent-soft); color:var(--accent); }
+    .panel { display:none; }
+    .panel.active { display:block; }
+
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:20px; box-shadow:var(--shadow); margin-bottom:18px; }
+    .card h3 { margin:0 0 6px; font-size:16px; }
+    .sub { margin:0 0 16px; font-size:13px; color:var(--muted); }
+
+    /* 5 Provider Preset Cards */
+    .preset-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:12px; margin-bottom:18px; }
+    .preset { border:2px solid var(--border); border-radius:12px; padding:14px; cursor:pointer; background:var(--surface); transition:border-color .15s, background .15s; }
+    .preset:hover { border-color:#93c5fd; }
+    .preset.selected { border-color:var(--accent); background:var(--accent-soft); }
+    .preset .tag { font-size:11px; font-weight:700; color:var(--accent); }
+    .preset .name { font-size:15px; font-weight:700; margin:4px 0; }
+    .preset .desc { font-size:12px; color:var(--muted); }
+
+    .form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; margin-bottom:14px; }
+    label { display:flex; flex-direction:column; gap:5px; font-size:13px; font-weight:600; color:#334155; }
+    label span { font-weight:400; font-size:11px; color:var(--muted); }
+    input[type=text], input[type=password], select { border:1px solid var(--border); border-radius:8px; padding:9px 11px; font-size:13px; background:#fff; color:var(--text); }
+    details { margin:12px 0; border:1px dashed var(--border); border-radius:10px; padding:10px 14px; background:#f8fafc; }
+    summary { cursor:pointer; font-size:13px; font-weight:600; color:var(--muted); }
+
+    /* Capability Chips */
+    .caps { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+    .cap { padding:5px 10px; border-radius:8px; font-size:12px; font-weight:600; }
+    .cap.yes { background:var(--ok-soft); color:var(--ok); }
+    .cap.no { background:var(--err-soft); color:var(--err); }
+    .cap.unk { background:var(--warn-soft); color:var(--warn); }
+
+    /* Profiles List */
+    .prof-list { display:grid; gap:10px; }
+    .prof-item { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; border:1px solid var(--border); border-radius:10px; padding:12px 14px; }
+    .prof-item.is-active { border-color:var(--ok); background:var(--ok-soft); }
+
+    /* Migration 3-step */
+    .steps { display:grid; gap:14px; }
+    .step { border:1px solid var(--border); border-radius:12px; padding:16px; }
+    .step-num { display:inline-flex; width:24px; height:24px; border-radius:50%; background:var(--accent); color:#fff; align-items:center; justify-content:center; font-size:12px; font-weight:700; margin-right:8px; }
+
+    .toast { display:none; padding:10px 14px; border-radius:10px; font-size:13px; font-weight:600; margin-bottom:14px; }
+    .toast.show { display:block; }
+    .toast.ok { background:var(--ok-soft); color:var(--ok); border:1px solid #bbf7d0; }
+    .toast.err { background:var(--err-soft); color:var(--err); border:1px solid #fecaca; }
+    pre { background:#0f172a; color:#e2e8f0; border-radius:8px; padding:12px; overflow:auto; font-size:12px; max-height:260px; }
   </style>
 </head>
 <body>
-<main>
+<div class="wrap">
   <header>
-    <h1>nicePro Connection &amp; Migration Console</h1>
-    <div class="row">
-      <label>Admin Bearer Token（仅内存持有，不落盘）
-        <input id="admin-token" type="password" placeholder="nicepro.admin token" autocomplete="off">
-      </label>
-      <button id="btn-refresh" type="button">刷新状态</button>
-      <button id="btn-maint-on" type="button" class="secondary">开启维护只读模式</button>
-      <button id="btn-maint-off" type="button" class="secondary">关闭维护模式</button>
+    <div class="brand">
+      <h1>nicePro 通用数据底座 <span id="conn-pill" class="pill neutral">等待连接</span></h1>
+      <p>你的软件只管写业务，数据存本机 SQLite、PostgreSQL、libSQL、Cloudflare D1 还是接老 API，全在这里可视化切换。</p>
     </div>
-    <div id="active-banner" style="font-size:13px;color:var(--muted)">尚未加载状态</div>
+    <div class="auth-bar">
+      <input id="admin-token" type="password" placeholder="粘贴终端里的管理令牌..." autocomplete="off">
+      <button id="btn-refresh" type="button">连接 / 刷新</button>
+    </div>
   </header>
 
-  <section id="profiles">
-    <h2>1. 连接档案（四 SQL 数据库与独立 HTTP API 分开配置）</h2>
-    <form id="profile-form">
-      <div class="row">
-        <label>档案 ID<input name="id" required placeholder="sqlite-main"></label>
-        <label>应用 ID<input name="appId" required value="hamsternest"></label>
-        <label>接入类型
-          <select name="kind" id="kind-select">
-            <option value="sql">SQL Provider（主数据库）</option>
-            <option value="http">HTTP API Connector（已有业务服务）</option>
-          </select>
-        </label>
-        <label>后端驱动
-          <select name="provider" id="provider-select">
-            <option value="sqlite">SQLite (better-sqlite3)</option>
-            <option value="postgres">PostgreSQL (pg)</option>
-            <option value="libsql">libSQL (remote sqld)</option>
-            <option value="d1">Cloudflare D1</option>
-            <option value="http">HTTP API Connector</option>
-          </select>
-        </label>
-        <label>传输模式
-          <select name="transport">
-            <option value="">默认</option>
-            <option value="file">sqlite-file</option>
-            <option value="tcp">postgres-tcp</option>
-            <option value="http-remote">libsql-remote</option>
-            <option value="d1-binding">d1-binding (Workers)</option>
-            <option value="d1-rest">d1-rest (Node)</option>
-            <option value="http-api">http-api</option>
-          </select>
-        </label>
-        <label>Dataset ID（激活二次确认标识）<input name="datasetId" required placeholder="ds-prod-1"></label>
-        <label>SecretRef（仅引用名，不填明文密钥）<input name="secretRef" placeholder="env:NICEPRO_PG_DSN"></label>
+  <div id="toast" class="toast"></div>
+
+  <!-- 一图看懂当前架构与实时状态 -->
+  <div class="arch-card">
+    <div class="arch-title">
+      <h2>实时运行架构（你现在看到的系统是如何工作的）</h2>
+      <span id="active-banner" class="pill neutral">尚未连接后端</span>
+    </div>
+    <div class="arch-flow">
+      <div class="node">
+        <div class="node-k">1. 你的前端 / 插件 / AI</div>
+        <div class="node-v" id="arch-app">任意业务应用</div>
+        <div class="node-d">浏览器扩展、网页、桌面端或脚本，统一调用稳定的 <code>/api/*</code>，无需认识数据库类型</div>
       </div>
-      <button type="submit">保存连接档案（不自动迁移/不自动激活）</button>
-    </form>
-    <h3>已保存档案</h3>
-    <table>
-      <thead><tr><th>ID</th><th>Kind/Provider</th><th>Dataset</th><th>诊断状态</th><th>操作</th></tr></thead>
-      <tbody id="profiles-tbody"></tbody>
-    </table>
-  </section>
+      <div class="arrow">➜</div>
+      <div class="node core">
+        <div class="node-k">2. nicePro 统一底座</div>
+        <div class="node-v" id="arch-mode">正常运行中</div>
+        <div class="node-d">统一托管：令牌鉴权 · 并发防覆盖 · 附件存储 · 事件队列 · 跨库指纹校验</div>
+      </div>
+      <div class="arrow">➜</div>
+      <div class="node" id="arch-db-node">
+        <div class="node-k">3. 当前激活的数据源</div>
+        <div class="node-v" id="arch-db-name">未选择数据源</div>
+        <div class="node-d" id="arch-db-desc">请先点「连接 / 刷新」，或在下方选择一个数据库</div>
+      </div>
+    </div>
+  </div>
 
-  <section id="mappings">
-    <h2>2. 能力诊断输出</h2>
-    <pre id="diagnose-output">点击档案行的「诊断」以调用真实后端 describe() 并展示能力矩阵。</pre>
-  </section>
+  <!-- 简洁 3 Tab 导航 -->
+  <nav class="tabs">
+    <button class="tab active" data-tab="overview" type="button">① 当前状态与体检</button>
+    <button class="tab" data-tab="profiles" type="button">② 选择 / 切换数据源</button>
+    <button class="tab" data-tab="migration" type="button">③ 安全搬家（跨库迁移）</button>
+  </nav>
 
-  <section id="migration">
-    <h2>3. 迁移包校验与受控激活</h2>
-    <form id="verify-form" class="row">
-      <label>迁移包目录<input name="bundleDir" required placeholder="/path/to/bundle"></label>
-      <label>期望 App ID（可选）<input name="expectedAppId" placeholder="hamsternest"></label>
-      <button type="submit">校验迁移包（SHA-256 + canonicalDigest）</button>
-    </form>
-    <pre id="migration-output">尚未校验迁移包。</pre>
-    <form id="activate-form" class="row">
-      <label>目标档案 ID<input name="profileId" required placeholder="sqlite-main"></label>
-      <label>确认 Dataset ID<input name="confirmDatasetId" required placeholder="ds-prod-1"></label>
-      <button type="submit">确认激活（需先通过诊断）</button>
-    </form>
-    <pre id="console-log"></pre>
-  </section>
-</main>
+  <!-- TAB 1: 总览与通俗能力展示 -->
+  <div id="tab-overview" class="panel active">
+    <div class="card">
+      <h3>当前后端支持哪些能力？</h3>
+      <p class="sub">nicePro 会向真实数据库发探测请求，不伪造不支持的功能（例如 Cloudflare D1 不支持长交互事务会明确标红）。</p>
+      <div id="cap-chips" class="caps"><span class="cap unk">请先在右上角粘贴令牌并点击「连接 / 刷新」</span></div>
+      <details style="margin-top:16px">
+        <summary>查看原始技术诊断 JSON（给开发者看）</summary>
+        <pre id="diagnose-output">点击任意数据源的「体检」后在此显示详细输出。</pre>
+      </details>
+    </div>
+  </div>
+
+  <!-- TAB 2: 5张卡片选数据源 -->
+  <div id="tab-profiles" class="panel">
+    <div class="card">
+      <h3>新增一个数据源（点卡片自动填默认值）</h3>
+      <p class="sub">保存档案<strong>不会</strong>立刻切换线上数据，也不自动删旧库。必须先「体检」通过，再手动确认启用。</p>
+
+      <div class="preset-grid" id="preset-grid">
+        <div class="preset selected" data-kind="sql" data-provider="sqlite" data-transport="file" data-id="sqlite-local" data-ds="local-sqlite-1">
+          <div class="tag">SQL 数据库</div>
+          <div class="name">SQLite 本机文件</div>
+          <div class="desc">零配置、适合个人电脑或 NAS 单机部署</div>
+        </div>
+        <div class="preset" data-kind="sql" data-provider="postgres" data-transport="tcp" data-id="pg-main" data-ds="pg-prod-1">
+          <div class="tag">SQL 数据库</div>
+          <div class="name">PostgreSQL</div>
+          <div class="desc">自托管高性能，完整支持复杂事务与 JSONB</div>
+        </div>
+        <div class="preset" data-kind="sql" data-provider="libsql" data-transport="http-remote" data-id="libsql-remote" data-ds="libsql-prod-1">
+          <div class="tag">SQL 数据库</div>
+          <div class="name">远程 libSQL</div>
+          <div class="desc">Turso / sqld 远程服务，低延迟边缘访问</div>
+        </div>
+        <div class="preset" data-kind="sql" data-provider="d1" data-transport="d1-binding" data-id="cf-d1" data-ds="cf-d1-prod-1">
+          <div class="tag">SQL 数据库</div>
+          <div class="name">Cloudflare D1</div>
+          <div class="desc">免运维云端 Workers 原生库，免费额度大</div>
+        </div>
+        <div class="preset" data-kind="http" data-provider="http" data-transport="http-api" data-id="legacy-api" data-ds="legacy-http-1">
+          <div class="tag">已有服务兼容</div>
+          <div class="name">已有 HTTP API</div>
+          <div class="desc">过渡期直连老系统接口，不冒充 SQL 数据库</div>
+        </div>
+      </div>
+
+      <form id="profile-form">
+        <div class="form-grid">
+          <label>给这个数据源起个名字 <span>如 sqlite-local / cf-d1</span>
+            <input type="text" name="id" id="f-id" required value="sqlite-local">
+          </label>
+          <label>数据集确认名 <span>切换启用时需要再输一遍防手滑</span>
+            <input type="text" name="datasetId" id="f-ds" required value="local-sqlite-1">
+          </label>
+        </div>
+
+        <details>
+          <summary>高级技术参数（已按所选卡片自动填好，一般不用改）</summary>
+          <div class="form-grid" style="margin-top:12px">
+            <label>应用 ID<input type="text" name="appId" id="f-app" required value="hamsternest"></label>
+            <label>接入类型
+              <select name="kind" id="f-kind">
+                <option value="sql">SQL Provider</option>
+                <option value="http">HTTP API Connector</option>
+              </select>
+            </label>
+            <label>驱动类型
+              <select name="provider" id="f-provider">
+                <option value="sqlite">sqlite</option>
+                <option value="postgres">postgres</option>
+                <option value="libsql">libsql</option>
+                <option value="d1">d1</option>
+                <option value="http">http</option>
+              </select>
+            </label>
+            <label>传输模式
+              <select name="transport" id="f-transport">
+                <option value="file">sqlite-file</option>
+                <option value="tcp">postgres-tcp</option>
+                <option value="http-remote">libsql-remote</option>
+                <option value="d1-binding">d1-binding</option>
+                <option value="d1-rest">d1-rest</option>
+                <option value="http-api">http-api</option>
+              </select>
+            </label>
+            <label>密钥引用名（SecretRef，不填明文密码）
+              <input type="text" name="secretRef" id="f-secret" placeholder="env:NICEPRO_PG_DSN">
+            </label>
+          </div>
+        </details>
+
+        <button type="submit">保存数据源档案</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3>已保存的数据源</h3>
+      <p class="sub">先点「体检」确认连通，再点「一键填到切换区」或直接去步骤 ③ 启用。</p>
+      <div id="profiles-list" class="prof-list"><div class="sub">暂无数据，请先连接后端。</div></div>
+    </div>
+  </div>
+
+  <!-- TAB 3: 安全搬家 3 步向导 -->
+  <div id="tab-migration" class="panel">
+    <div class="card">
+      <h3>三步完成安全搬家（绝不自动删旧库）</h3>
+      <p class="sub">把数据从一种数据库搬到另一种数据库时，按下面 3 步操作，确保 0 丢失、可回退。</p>
+      <div class="steps">
+        <div class="step">
+          <div style="margin-bottom:10px"><span class="step-num">1</span><strong>开启维护只读保护</strong>（搬家期间暂停写入，防止漏数据）</div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <button id="btn-maint-on" type="button" class="ghost">开启维护只读模式</button>
+            <button id="btn-maint-off" type="button" class="ghost">恢复正常写入</button>
+          </div>
+        </div>
+
+        <div class="step">
+          <div style="margin-bottom:10px"><span class="step-num">2</span><strong>核对迁移包数据指纹</strong>（验证每一条记录和附件 SHA-256 没损坏）</div>
+          <form id="verify-form" class="form-grid" style="align-items:end;margin-bottom:8px">
+            <label>迁移包目录路径<input type="text" name="bundleDir" required placeholder="例如 ./tmp/hamsternest-rehearsal-bundle"></label>
+            <label>期望应用 ID（可选）<input type="text" name="expectedAppId" placeholder="hamsternest"></label>
+            <button type="submit">立即核对指纹</button>
+          </form>
+          <div id="mig-summary" class="sub" style="margin:6px 0 0">尚未核对迁移包。</div>
+          <details>
+            <summary>查看迁移校验详情 JSON</summary>
+            <pre id="migration-output">尚未校验。</pre>
+          </details>
+        </div>
+
+        <div class="step">
+          <div style="margin-bottom:10px"><span class="step-num">3</span><strong>确认切换到新数据源</strong>（需先在 ② 中通过「体检」）</div>
+          <form id="activate-form" class="form-grid" style="align-items:end;margin-bottom:0">
+            <label>要启用的数据源名<input type="text" name="profileId" id="act-id" required placeholder="例如 sqlite-local"></label>
+            <label>再输一遍数据集确认名（防误操作）<input type="text" name="confirmDatasetId" id="act-ds" required placeholder="例如 local-sqlite-1"></label>
+            <button type="submit" class="ok-btn">确认启用该数据源</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
 const $ = (id) => document.getElementById(id);
+const PROVIDER_LABELS = {
+  sqlite: 'SQLite 本机文件',
+  postgres: 'PostgreSQL 数据库',
+  libsql: '远程 libSQL (sqld)',
+  d1: 'Cloudflare D1 云端库',
+  http: '已有 HTTP API 服务',
+};
+const CAP_LABELS = {
+  atomicBatch: '原子批量写入',
+  compareAndSwap: '并发防覆盖 (CAS)',
+  jsonRead: 'JSON 字段查询',
+  softDelete: '软删除与恢复',
+  cursorPagination: '稳定游标分页',
+  interactiveTransactions: '交互式长事务',
+  snapshotExport: '全库快照导出',
+};
+
+function notify(msg, isErr) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = 'toast show ' + (isErr ? 'err' : 'ok');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.remove('show'), 4500);
+}
+
 function headers() {
   const t = $('admin-token').value.trim();
   const h = { 'Content-Type': 'application/json' };
   if (t) h['Authorization'] = t.startsWith('Bearer ') ? t : 'Bearer ' + t;
   return h;
 }
-function log(msg) { $('console-log').textContent = typeof msg === 'string' ? msg : JSON.stringify(msg, null, 2); }
-async function refresh() {
-  const res = await fetch('/admin/profiles', { headers: headers() });
-  const data = await res.json();
-  if (!res.ok) { log(data); return; }
-  $('active-banner').textContent = '当前激活: ' + (data.active.activeProfileId || '无') + ' | Revision: ' + data.active.profileRevision + ' | 维护模式: ' + (data.active.maintenanceMode ? '开启(只读)' : '关闭');
-  const tbody = $('profiles-tbody');
-  tbody.innerHTML = '';
-  for (const p of data.profiles) {
-    const tr = document.createElement('tr');
-    tr.innerHTML = '<td>' + p.id + '</td><td>' + p.kind + '/' + p.provider + (p.transport ? ' (' + p.transport + ')' : '') + '</td><td>' + p.datasetId + '</td><td><span class="badge ' + (p.verified ? 'ok' : 'warn') + '">' + (p.verified ? '已诊断' : '未诊断') + '</span></td><td><button type="button" data-diag="' + p.id + '">诊断</button></td>';
-    tbody.appendChild(tr);
-  }
-  tbody.querySelectorAll('button[data-diag]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const id = btn.getAttribute('data-diag');
-      const r = await fetch('/admin/profiles/' + encodeURIComponent(id) + '/diagnose', { method: 'POST', headers: headers() });
-      const d = await r.json();
-      $('diagnose-output').textContent = JSON.stringify(d, null, 2);
-      await refresh();
-    });
+
+// Tabs
+document.querySelectorAll('.tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
+    btn.classList.add('active');
+    $('tab-' + btn.dataset.tab).classList.add('active');
   });
+});
+
+// Preset cards
+document.querySelectorAll('.preset').forEach((card) => {
+  card.addEventListener('click', () => {
+    document.querySelectorAll('.preset').forEach((c) => c.classList.remove('selected'));
+    card.classList.add('selected');
+    $('f-kind').value = card.dataset.kind;
+    $('f-provider').value = card.dataset.provider;
+    $('f-transport').value = card.dataset.transport;
+    $('f-id').value = card.dataset.id;
+    $('f-ds').value = card.dataset.ds;
+  });
+});
+
+function renderCaps(desc) {
+  const box = $('cap-chips');
+  if (!desc || !desc.capabilities) {
+    box.innerHTML = '<span class="cap unk">尚未体检，点击「② 选择/切换数据源」中的「体检」即可检测</span>';
+    return;
+  }
+  box.innerHTML = '';
+  for (const [k, v] of Object.entries(desc.capabilities)) {
+    const label = CAP_LABELS[k] || k;
+    const span = document.createElement('span');
+    if (v === 'supported') {
+      span.className = 'cap yes';
+      span.textContent = '✓ ' + label;
+    } else if (v === 'unsupported') {
+      span.className = 'cap no';
+      span.textContent = '✗ ' + label + '（驱动原生不支持）';
+    } else {
+      span.className = 'cap unk';
+      span.textContent = '? ' + label + '（未验证）';
+    }
+    box.appendChild(span);
+  }
 }
+
+async function refresh() {
+  try {
+    const res = await fetch('/admin/profiles', { headers: headers() });
+    const data = await res.json();
+    if (!res.ok) {
+      $('conn-pill').className = 'pill warn';
+      $('conn-pill').textContent = '令牌无效或未填';
+      notify(data.error || '请粘贴正确的管理员令牌', true);
+      return;
+    }
+    $('conn-pill').className = 'pill ok';
+    $('conn-pill').textContent = '已连接';
+
+    const active = data.active;
+    const profiles = data.profiles || [];
+    const activeProf = profiles.find((p) => p.id === active.activeProfileId) || null;
+
+    $('active-banner').className = 'pill ' + (active.maintenanceMode ? 'warn' : 'ok');
+    $('active-banner').textContent = (active.maintenanceMode ? '维护只读模式' : '正常运行') + ' · 版本 ' + active.profileRevision;
+    $('arch-mode').textContent = active.maintenanceMode ? '维护只读中（禁止写入）' : '正常运行中';
+
+    if (activeProf) {
+      $('arch-app').textContent = activeProf.appId;
+      $('arch-db-node').className = 'node active';
+      $('arch-db-name').textContent = (PROVIDER_LABELS[activeProf.provider] || activeProf.provider) + ' (' + activeProf.id + ')';
+      $('arch-db-desc').textContent = '数据集: ' + activeProf.datasetId + (activeProf.verified ? ' · 已通过真实连通体检' : ' · 待体检');
+      if (activeProf.description) renderCaps(activeProf.description);
+    } else {
+      $('arch-db-node').className = 'node';
+      $('arch-db-name').textContent = '尚未启用数据源';
+      $('arch-db-desc').textContent = '去「② 选择 / 切换数据源」保存并体检一个数据源后启用';
+      const anyVerified = profiles.find((p) => p.description);
+      if (anyVerified) renderCaps(anyVerified.description);
+    }
+
+    const list = $('profiles-list');
+    if (profiles.length === 0) {
+      list.innerHTML = '<div class="sub">还没有保存任何数据源，点上方卡片创建一个吧。</div>';
+      return;
+    }
+    list.innerHTML = '';
+    for (const p of profiles) {
+      const isAct = p.id === active.activeProfileId;
+      const el = document.createElement('div');
+      el.className = 'prof-item' + (isAct ? ' is-active' : '');
+      el.innerHTML =
+        '<div>' +
+          '<strong>' + p.id + '</strong> ' +
+          '<span class="pill neutral">' + (PROVIDER_LABELS[p.provider] || p.provider) + '</span> ' +
+          '<span class="pill ' + (p.verified ? 'ok' : 'warn') + '">' + (p.verified ? '✓ 已体检' : '待体检') + '</span> ' +
+          (isAct ? '<span class="pill ok">★ 当前正在使用</span>' : '') +
+          '<div class="sub" style="margin:4px 0 0">应用: ' + p.appId + ' · 数据集确认名: <code>' + p.datasetId + '</code></div>' +
+        '</div>' +
+        '<div style="display:flex;gap:8px">' +
+          '<button type="button" class="ghost sm" data-diag="' + p.id + '">体检连通性</button>' +
+          (p.verified && !isAct ? '<button type="button" class="ok-btn sm" data-pick="' + p.id + '" data-ds="' + p.datasetId + '">去启用</button>' : '') +
+        '</div>';
+      list.appendChild(el);
+    }
+
+    list.querySelectorAll('button[data-diag]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-diag');
+        const r = await fetch('/admin/profiles/' + encodeURIComponent(id) + '/diagnose', { method: 'POST', headers: headers() });
+        const d = await r.json();
+        $('diagnose-output').textContent = JSON.stringify(d, null, 2);
+        if (d.ok) {
+          renderCaps(d.description);
+          notify('✓ 体检通过：' + id + ' 连通正常');
+        } else {
+          notify('✗ 体检失败：' + (d.error || '无法连接'), true);
+        }
+        await refresh();
+      });
+    });
+
+    list.querySelectorAll('button[data-pick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        $('act-id').value = btn.getAttribute('data-pick');
+        $('act-ds').value = btn.getAttribute('data-ds');
+        document.querySelector('.tab[data-tab="migration"]').click();
+        notify('已填入切换区，核对数据集名后点「确认启用该数据源」即可');
+      });
+    });
+  } catch (err) {
+    notify('请求失败：' + err.message, true);
+  }
+}
+
 $('btn-refresh').addEventListener('click', refresh);
 $('btn-maint-on').addEventListener('click', async () => {
   const r = await fetch('/admin/maintenance', { method: 'POST', headers: headers(), body: JSON.stringify({ enabled: true }) });
-  log(await r.json()); await refresh();
+  const d = await r.json();
+  notify(r.ok ? '已开启维护只读模式' : (d.error || '操作失败'), !r.ok);
+  await refresh();
 });
 $('btn-maint-off').addEventListener('click', async () => {
   const r = await fetch('/admin/maintenance', { method: 'POST', headers: headers(), body: JSON.stringify({ enabled: false }) });
-  log(await r.json()); await refresh();
+  const d = await r.json();
+  notify(r.ok ? '已恢复正常写入模式' : (d.error || '操作失败'), !r.ok);
+  await refresh();
 });
+
 $('profile-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const fd = new FormData(e.target);
@@ -445,20 +773,43 @@ $('profile-form').addEventListener('submit', async (e) => {
     secretConfigured: Boolean(fd.get('secretRef'))
   };
   const r = await fetch('/admin/profiles', { method: 'POST', headers: headers(), body: JSON.stringify(payload) });
-  log(await r.json()); await refresh();
+  const d = await r.json();
+  notify(r.ok ? '✓ 已保存数据源「' + payload.id + '」，下一步请点「体检连通性」' : (d.error || '保存失败'), !r.ok);
+  await refresh();
 });
+
 $('verify-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const fd = new FormData(e.target);
   const r = await fetch('/admin/migrations/verify', { method: 'POST', headers: headers(), body: JSON.stringify({ bundleDir: fd.get('bundleDir'), expectedAppId: fd.get('expectedAppId') || undefined }) });
-  $('migration-output').textContent = JSON.stringify(await r.json(), null, 2);
+  const d = await r.json();
+  $('migration-output').textContent = JSON.stringify(d, null, 2);
+  if (r.ok && d.manifest) {
+    const total = Object.values(d.manifest.entityCounts || {}).reduce((a, b) => a + b, 0);
+    $('mig-summary').textContent = '✓ 指纹校验通过：共 ' + total + ' 条记录，附件 ' + (d.manifest.files || []).length + ' 个，摘要 ' + String(d.manifest.canonicalDigest).slice(0, 16) + '...';
+    notify('✓ 迁移包校验通过，数据完整无损坏');
+  } else {
+    $('mig-summary').textContent = '✗ 校验失败：' + (d.error || '数据包损坏或不匹配');
+    notify('✗ 迁移包校验失败：' + (d.error || ''), true);
+  }
 });
+
 $('activate-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const fd = new FormData(e.target);
   const r = await fetch('/admin/profiles/' + encodeURIComponent(fd.get('profileId')) + '/activate', { method: 'POST', headers: headers(), body: JSON.stringify({ confirmDatasetId: fd.get('confirmDatasetId') }) });
-  log(await r.json()); await refresh();
+  const d = await r.json();
+  notify(r.ok ? '✓ 已成功切换启用数据源：' + d.activeProfileId + ' (' + d.profileRevision + ')' : (d.error || '切换失败'), !r.ok);
+  await refresh();
 });
+
+// 支持本地开发启动打印的一键直达链接 ?token=...（读入后立即从地址栏擦除）
+const qs = new URLSearchParams(location.search);
+if (qs.get('token')) {
+  $('admin-token').value = qs.get('token');
+  history.replaceState(null, '', location.pathname);
+  refresh();
+}
 </script>
 </body>
 </html>`;
