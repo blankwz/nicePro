@@ -13,7 +13,7 @@ import {
 import { FileBackedConsoleService, createConsoleApp } from "../apps/console/dist/index.js";
 
 const dataDir = path.resolve(process.env.NICEPRO_DATA_DIR || "./tmp/hamsternest-dev");
-const port = Number(process.env.NICEPRO_PORT || 18765);
+const port = Number(process.env.NICEPRO_PORT || 18888);
 const host = process.env.NICEPRO_HOST || "127.0.0.1";
 const devToken = process.env.NICEPRO_API_TOKEN || `np_dev_${crypto.randomBytes(12).toString("hex")}`;
 
@@ -62,7 +62,17 @@ const rootApp = new Hono();
 rootApp.route("/", consoleApp);
 rootApp.route("/", apiApp);
 
-const server = await startNodeHttpServer(rootApp, port, host);
+let server;
+try {
+  server = await startNodeHttpServer(rootApp, port, host);
+} catch (err) {
+  if (err && typeof err === "object" && err.code === "EADDRINUSE") {
+    console.error(`Port ${host}:${port} is already in use. Set NICEPRO_PORT=<free-port> and retry.`);
+    await sqlite.close();
+    process.exit(1);
+  }
+  throw err;
+}
 console.log(`nicePro HamsterNest dev server listening on ${server.url}`);
 console.log(`  API health : ${server.url}/health`);
 console.log(`  Console UI : ${server.url}/console`);

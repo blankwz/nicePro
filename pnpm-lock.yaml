@@ -14,6 +14,9 @@ importers:
       '@nicepro/app-inventory':
         specifier: workspace:*
         version: link:applications/inventory
+      '@nicepro/app-prompts':
+        specifier: workspace:*
+        version: link:applications/prompts
       '@nicepro/cli':
         specifier: workspace:*
         version: link:apps/cli
@@ -94,6 +97,15 @@ importers:
         version: link:../../packages/query
 
   applications/inventory:
+    dependencies:
+      '@nicepro/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@nicepro/query':
+        specifier: workspace:*
+        version: link:../../packages/query
+
+  applications/prompts:
     dependencies:
       '@nicepro/core':
         specifier: workspace:*

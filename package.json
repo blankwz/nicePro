@@ -14,11 +14,13 @@
     "probe:node": "pnpm --filter @nicepro/runtime-node run probe",
     "probe:workers": "pnpm --filter @nicepro/runtime-workers run probe:bundle",
     "audit:drafts": "pnpm --filter @nicepro/config run audit:drafts",
-    "start:hamsternest": "node scripts/dev-hamsternest.mjs"
+    "start:hamsternest": "node scripts/dev-hamsternest.mjs",
+    "start:prompts": "node scripts/dev-prompts.mjs"
   },
   "devDependencies": {
     "@nicepro/app-hamsternest": "workspace:*",
     "@nicepro/app-inventory": "workspace:*",
+    "@nicepro/app-prompts": "workspace:*",
     "@nicepro/cli": "workspace:*",
     "@nicepro/config": "workspace:*",
     "@nicepro/connector-http": "workspace:*",
