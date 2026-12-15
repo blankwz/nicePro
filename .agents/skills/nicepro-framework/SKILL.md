@@ -56,7 +56,8 @@ Always enforce these 6 hard invariants:
 
 Reference applications:
 - **Minimal multi-entity template**: `applications/inventory/src/index.ts` (products, warehouses, stock + atomic anti-oversell `adjustStock` plugin).
-- **Full-featured reference**: `applications/hamsternest/src/{schema,handlers-core,handlers-platform,index}.ts` (66 cloud-baseline routes, auth tokens, file uploads, RSS XML, outbox webhooks, HTTP connector).
+- **Small vertical app template**: `applications/prompts/src/index.ts` (`@nicepro/app-prompts`: Prompt & Snippet Vault with template rendering + atomic `use_count`/`prompt_runs` batch).
+- **Full-featured reference**: `applications/hamsternest/src/{schema,handlers-core,handlers-platform,index}.ts` (66 cloud-baseline routes + extension attachment upload, auth tokens, file uploads, RSS XML, outbox webhooks, HTTP connector).
 
 ---
 
@@ -162,5 +163,11 @@ docker compose -f docker-compose.test.yml down -v
 2. **Shared PG/`sqld` parallel DDL race**: Multiple test files share one Docker PG / `sqld` DB. `vitest.config.ts` automatically sets `fileParallelism: false` when `NICEPRO_PG_DSN` or `NICEPRO_LIBSQL_URL` is set.
 3. **`libsql-server` healthcheck**: The `ghcr.io/tursodatabase/libsql-server` image has no `wget` or `curl`; `docker-compose.test.yml` probes port 8080 via `bash -c "exec 3<>/dev/tcp/127.0.0.1/8080"`.
 4. **Empty JSON bodies on POST/PUT/PATCH**: Runtimes read `c.req.text()` first so empty bodies (e.g., `/restore`, `/clear-done`) succeed instead of throwing 500, while malformed JSON returns 400 `VALIDATION_ERROR`.
-5. **Local dev server port**: `pnpm start:hamsternest` defaults to `18765` (`NICEPRO_PORT` overrides if occupied); data is isolated in `./tmp/hamsternest-dev`.
+5. **Local dev server ports & Console UX**: `pnpm start:hamsternest` defaults to `18888` (`pnpm start:prompts` to `18889`; `NICEPRO_PORT` overrides if occupied with friendly `EADDRINUSE` handling). On first start, dev scripts pre-seed/diagnose/activate the local SQLite profile and print a one-click `/console?token=...` URL (cleared from the browser address bar immediately on load).
 6. **Never touch production targets**: Never point tests at production D1 databases, existing R2 buckets, or `G:\AICODE\202611_fav\data`. Always use isolated temp dirs, `docker-compose.test.yml`, or dedicated disposable cloud test resources that are deleted after testing.
+
+### Legacy Import, Live Parity & Remote Cloud Testing
+- **pnpm strict resolution in root `scripts/*.mjs`**: Load `better-sqlite3` via `createRequire(new URL("../packages/provider-sqlite/package.json", import.meta.url))` instead of bare `import "better-sqlite3"`.
+- **Read-only legacy SQLite import**: Always open legacy DBs with `{ readonly: true, fileMustExist: true }`, fold unmapped legacy keys into `meta._legacy`, guard foreign keys (skip orphan child rows with explicit count), and verify post-import `canonicalDigest`.
+- **Live legacy FastAPI parity**: Spawn against a fresh temp `HAMSTER_DATA_DIR` on an ephemeral port (never touch production `data/`), verify both `StandardHttpConnector` and side-by-side HTTP parity, and prove nicePro continues serving after the legacy process stops.
+- **Dedicated remote Cloudflare D1/R2 testing**: Always create disposable test resources (e.g., `nicepro-isolated-test-d1`, `nicepro-isolated-test-r2`), verify `D1RestProvider` and `wrangler r2 object put/get/delete --remote` (SHA-256), and delete all temporary resources immediately afterwards. If `*.workers.dev` times out due to host network/proxy restrictions, record `NOT_RUN` honestly.
