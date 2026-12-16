@@ -47,11 +47,13 @@ Always enforce these 6 hard invariants:
 | `@nicepro/connector-http` | Pure Web | `StandardHttpConnector`, `paginateConnector` (`allowedHosts`, body allowlist, no cookie forwarding, 409/401/429 mapping) |
 | `@nicepro/storage-filesystem` | Node | `FilesystemFileStorage` (root containment, atomic rename, SHA-256) |
 | `@nicepro/storage-r2` | Pure Web | `R2FileStorage` (R2 Binding, Web Crypto SHA-256, traversal guard) |
-| `@nicepro/runtime-node` | Node | `createKernelHttpApp`, `startNodeHttpServer` (Hono + `@hono/node-server`) |
+| `@nicepro/provider-factory` | Node | `createSqlProviderFromProfile`, `createHttpConnectorFromProfile`, `diagnoseProfileWithFactory`, `assertSafeConnectionParams`, `assertValidSecretRefs` |
+| `@nicepro/client` | Pure Web | `createClient`, `NiceProClientError` (fetch-only, `ETag`/`If-Match`, `Idempotency-Key`, 0 Node deps) |
+| `@nicepro/runtime-node` | Node | `KernelHost` (dynamic hot-switch + drain + rollback), `createKernelHttpApp`, `startNodeHttpServer` |
 | `@nicepro/runtime-workers` | Workers | `createWorkersKernelApp` (Hono Workers entry, 0 Node deps) |
 | `@nicepro/migration` | Node | `exportMigrationBundle`, `verifyMigrationBundle`, `planMigration`, `importMigrationBundle` (checkpoint/resume + canonicalDigest + SHA-256) |
-| `@nicepro/console` | Node | `FileBackedConsoleService`, `DefaultConsoleService`, `createConsoleApp` (`/console`, `/admin/*`, `nicepro.admin` scope) |
-| `@nicepro/cli` | Node | `runCli`, `runCliAsync` (`config validate`, `migrate verify/plan/export/import`, `profile list/activate`, `doctor`) |
+| `@nicepro/console` | Node | `FileBackedConsoleService`, `DefaultConsoleService`, `createConsoleApp` (`/console`, `/admin/*`, `init-schema`, `nicepro.admin` scope) |
+| `@nicepro/cli` | Node | `runCli`, `runCliAsync` (`serve`, `db init`, `backup`, `init`, `gen client`, `config validate`, `migrate verify/plan/export/import`, `profile list/save/diagnose/activate`, `doctor`) |
 | `@nicepro/testing` | Test | `runSqlProviderContractSuite` (shared 4-engine contract test suite) |
 
 Reference applications:
@@ -136,7 +138,21 @@ Use `@nicepro/connector-http` (`StandardHttpConnector`) when connecting to an ex
 3. **Verify**: `verifyMigrationBundle({ bundleDir, expectedAppId })` (or `nicepro migrate verify <dir>`).
 4. **Preflight plan**: `planMigration({ bundleDir, targetProvider, confirmTargetDatasetId })` (or `nicepro migrate plan ...`) verifies target reachability and explicit dataset identity without mutating target.
 5. **Import with checkpoint/resume**: `importMigrationBundle({ ..., checkpointFile, resume: true })` (or `nicepro migrate import ... --checkpoint <file> --resume`). Enforces `np_migration_imports(export_id)` idempotency and verifies post-import `canonicalDigest` matches source byte-for-byte. Source DB is never modified or deleted.
-6. **Controlled activation**: Diagnose target profile (`POST /admin/profiles/:id/diagnose`) → Activate with explicit `confirmDatasetId` (`POST /admin/profiles/:id/activate` or `nicepro profile activate <id> --confirm-dataset <ds> --state <file>`).
+6. **Controlled activation**: Diagnose target profile (`POST /admin/profiles/:id/diagnose`) → Initialize empty DB schema if brand-new (`nicepro db init` or `POST /admin/profiles/:id/init-schema`) → Activate with explicit `confirmDatasetId` (`POST /admin/profiles/:id/activate` or `nicepro profile activate <id> --confirm-dataset <ds> --state <file>`).
+
+### Standalone SDK Embedding & Live Cutover Checklist
+When integrating nicePro into an existing external project (zero runtime dependency on the nicePro repo):
+1. **Self-contained SDK bundle**: Bundle Pure Web/Workers packages via `esbuild --platform=neutral` (e.g., `pnpm pack:hamsternest-sdk`) into `<name>.mjs` + `<name>.d.mts` (MUST use `.d.mts`, not `.d.ts`, for `.mjs` under TypeScript `moduleResolution: "Bundler"`), verify 0 Node violations, and place inside the host repo's `vendor/` directory.
+2. **Opt-in bridge & test isolation**:
+   - Gate SDK dispatch behind an explicit env flag (e.g. `NICEPRO_DATA_ENGINE=nicepro`) so default/legacy behavior remains intact.
+   - Guard legacy `scheduled()` cron tasks when nicePro schema is active (`if (isNiceProEngineEnabled(env)) return;`).
+   - When the host `wrangler.jsonc` enables `NICEPRO_DATA_ENGINE=nicepro`, override `NICEPRO_DATA_ENGINE: "legacy"` in the host's legacy `vitest.config.ts` `miniflare.bindings` so legacy migration tests and nicePro SDK tests both stay green.
+3. **Legacy Web UI & Browser Extension compatibility**:
+   - **Full lists & newest-first sorting**: `generic.list` defaults to `limit=20` and `id ASC`. When legacy UIs omit `limit`/`cursor`, drain pages via cursor in the bridge, sort newest-first (`captured_at DESC` / `created_at DESC`), and return expected keys (`{ items, stats }` / `{ items, count }`).
+   - **Field normalization**: Check frontend `.slice()` / `.length` assumptions (e.g. `inbox.captured_at`, `tasks.attachments`) and normalize missing fields in the bridge; verify inside the real Web UI, not just `/console`.
+   - **Extension payloads & multipart uploads**: Sanitize `POST`/`PATCH` payloads (preserve unknown legacy fields like `source_url` in `meta`, strip transient flags like `force`/`no_enrich`), alias `data.item` on `POST` responses, and handle `multipart/form-data` uploads to R2 in the bridge.
+   - **Original timestamps & R2 key prefixes**: When exporting legacy D1, read BOTH SQL columns (`captured_at`, `deleted_at`) and `data` JSON (never silently fall back to current import time); audit all D1 attachment keys and check legacy R2 prefixes (e.g. `files/<filename>` vs nicePro bare `<filename>`) before cutover.
+4. **Fresh empty DB & Console `appId`**: Always initialize empty DBs via `nicepro db init` / `/admin/profiles/:id/init-schema`, and ensure Console forms sync default `appId` dynamically from `runtime.appId`.
 
 ---
 
