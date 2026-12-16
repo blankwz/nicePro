@@ -4,6 +4,28 @@
 
 实时进展与各阶段验收状态以 [实施状态](docs/status/IMPLEMENTATION_STATUS.md) 为准。
 
+## 一键复制给 AI（点代码块右上角复制，粘贴给任意 AI Agent）
+
+把下面整段直接粘贴给你的 AI 编程助手（Antigravity / Claude Code / Codex / Cursor / Gemini CLI 等），并在最后一行补上你想做的软件需求，AI 就能直接按 `nicePro` 规范帮你搭好支持四数据库与无损迁移的数据层：
+
+```text
+请使用 nicePro 通用数据存储与接入框架（仓库：https://github.com/blankwz/nicePro）来为我构建数据层，不要重复手写数据库连接、方言兼容、鉴权、迁移和备份代码。
+
+开工前请先阅读仓库内的：
+1. AGENTS.md（架构与安全硬约束）
+2. .agents/skills/nicepro-framework/SKILL.md（完整开发、四库适配、迁移与单文件 SDK 嵌入规范）
+
+实施规范：
+- 新建应用包：运行 `pnpm nicepro init <appId>` 生成标准应用包（位于 `applications/<appId>/`），在 `src/schema.ts` 声明 sqlite-family 与 postgres 双方言 DDL，在 `src/index.ts` 导出统一 `appManifest`（优先使用 `generic.list/get/create/patch/delete/restore` 模板，仅在多表原子写、去重、搜索等场景写 `PluginHandler`）。
+- 架构边界：绝不在 `@nicepro/core` / `@nicepro/query` 写入具体业务表名或路由；Pure Web/Workers 包保持 `tsconfig.json` 中 `"types": []`，严禁引入 `better-sqlite3`、`pg`、`node:fs`；所有密钥一律用 `SecretRef`（`env:`/`binding:`/`secret:`），禁止明文落盘或进日志。
+- 交付形态：
+  1) 独立服务：配置 `nicepro.deploy.json`，用 `pnpm nicepro db init` 初始化空库并用 `pnpm nicepro serve` 启动（自带 `/console` 运维台、`/health`、`/ready`、`/metrics` 与定时备份）；
+  2) 嵌入已有项目：按 `scripts/build-hamsternest-sdk.mjs` 模式用 `esbuild --platform=neutral` 打包为零依赖单文件 `.mjs` + `.d.mts` 放入宿主项目 `vendor/`，运行期不依赖 nicePro 仓库。
+- 验收命令：完成后必须运行 `pnpm build && pnpm typecheck && pnpm probe:workers`（Workers 探针 0 违规）及对应应用契约测试。
+
+【我的业务需求】：<在这里写你要做的软件、核心实体和目标部署方式（如本机 SQLite / NAS PG / Cloudflare Workers D1）>
+```
+
 ## 为什么做给 AI Agent 用？
 
 当 AI Agent 帮你从零写一个工具软件（收藏夹、Prompt 库、库存台账、笔记、审批流等）时，最容易出事故、也最浪费上下文的往往不是业务逻辑，而是重复手写：
