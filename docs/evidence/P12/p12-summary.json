@@ -1,0 +1,25 @@
+{
+  "phase": "P12",
+  "title": "Production Server Entry, Scheduled Backups, Observability, Docker & Workers Template",
+  "updatedAt": "2026-12-16",
+  "status": "LOCAL_DONE_REMOTE_NOT_RUN",
+  "deliverables": [
+    "packages/config/schemas/deploy.schema.json & packages/config/src/validator.ts: DeploymentConfig JSON Schema & config validate integration",
+    "apps/cli/src/serve.ts & index.ts: nicepro serve --config <file> [--dev], KernelHost bootstrap mode, strict production adminTokenRef enforcement, structured JSON access/backup logs, /health, /ready (real describe()), /metrics (nicepro.admin Prometheus), in-process BackupScheduler reusing runBackup",
+    "apps/console/src/index.ts: displays lastBackup status on Console home screen",
+    "Dockerfile, docker-compose.example.yml, .dockerignore: multi-stage Node 22 amd64/arm64 build, non-root nicepro user, /data volume, /ready HEALTHCHECK",
+    "deploy/workers/{src/index.ts,wrangler.jsonc,README.md}: Workers + D1BindingProvider + R2FileStorage template with placeholder IDs",
+    "packages/runtime-workers/scripts/probe-bundle.mjs: probes runtime-workers, deploy-workers-template, and client-pure-web (0 violations)",
+    "docs/deployment-and-operations.md: added bare Node, NAS Docker, Cloudflare Workers, upgrade, backup/restore, and rollback guides",
+    "tests/e2e/p12-serve-and-deploy.test.ts: schema & cron tests, production token refusal, bootstrap->activate->/ready->/metrics->scheduled backup retention, Miniflare Workers template CRUD"
+  ],
+  "commands": [
+    { "command": "pnpm test (with Docker PG + sqld)", "exitCode": 0, "summary": "81 passed | 2 skipped (83 tests); P12 4/4 passed" },
+    { "command": "pnpm probe:workers", "exitCode": 0, "summary": "runtime-workers (71,557B) + deploy-workers-template (118,415B) + client-pure-web (4,144B), 0 violations" },
+    { "command": "docker build -t nicepro:p12-test .", "exitCode": 1, "summary": "Network timeout reaching auth.docker.io (node:22-bookworm-slim not cached locally; no Docker Hub proxy configured)" }
+  ],
+  "notRun": [
+    "docker build & docker compose container runtime check (host network timed out pulling node:22-bookworm-slim from auth.docker.io)",
+    "Remote Cloudflare Workers deployment (no cloud credentials / workers.dev unreachable)"
+  ]
+}

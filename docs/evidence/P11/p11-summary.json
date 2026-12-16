@@ -1,0 +1,20 @@
+{
+  "phase": "P11",
+  "title": "Standalone Executable CLI & Unified appManifest",
+  "updatedAt": "2026-12-16",
+  "status": "DONE",
+  "deliverables": [
+    "applications/{hamsternest,inventory,prompts}/src/index.ts: unified appManifest export (appId, schemaVersion, entities, entityOrder, routes, initializeSchema, createKernel)",
+    "apps/cli/src/index.ts: standalone executable CLI with shebang, APP_REGISTRY, real provider-factory connections for doctor/profile save|diagnose|list|activate/migrate export|verify|plan|import/backup, JSON output, exit codes 0/1/2, plaintext secret rejection, honest profile activate notice",
+    "package.json: added nicepro script",
+    "docs/deployment-and-operations.md: added standalone CLI documentation aligned with --help",
+    "tests/e2e/p11-cli.test.ts: real child_process subprocess E2E tests (args/security, SQLite pipeline, backup --keep 2, checkpoint --resume, real Docker PG SQLite->PG->SQLite, real Docker remote sqld SQLite->sqld)"
+  ],
+  "commands": [
+    { "command": "pnpm build", "exitCode": 0, "summary": "21/21 workspace packages compiled" },
+    { "command": "pnpm typecheck", "exitCode": 0, "summary": "21/21 workspace packages strict TS clean" },
+    { "command": "docker compose -f docker-compose.test.yml up -d --wait && pnpm test (NICEPRO_PG_DSN + NICEPRO_LIBSQL_URL)", "exitCode": 0, "summary": "17 passed | 1 skipped (18 files); 81 passed | 2 skipped (83 tests); P11 4/4 passed including PG & sqld subprocess migrations" },
+    { "command": "pnpm probe:workers", "exitCode": 0, "summary": "0 violations" }
+  ],
+  "notRun": []
+}

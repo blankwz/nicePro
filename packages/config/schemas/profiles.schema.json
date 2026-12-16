@@ -141,6 +141,40 @@
         "connector": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,63}$" },
         "definition": { "type": "string", "minLength": 1 }
       }
+    },
+    "nonSecretConnectionParams": {
+      "type": "object",
+      "propertyNames": {
+        "not": {
+          "pattern": "([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn]|[Dd][Ss][Nn]|[Cc][Oo][Nn][Nn][Ee][Cc][Tt][Ii][Oo][Nn][_\\-]?[Ss][Tt][Rr][Ii][Nn][Gg]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]|[Aa][Pp][Ii][_\\-]?[Kk][Ee][Yy]|[Pp][Rr][Ii][Vv][Aa][Tt][Ee][_\\-]?[Kk][Ee][Yy]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn])"
+        }
+      },
+      "additionalProperties": {
+        "type": ["string", "number", "boolean"]
+      }
+    },
+    "namedSecretRefs": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/secretRef"
+      }
+    },
+    "managedProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "appId", "kind", "provider", "datasetId"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "appId": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["sql", "http"] },
+        "provider": { "enum": ["sqlite", "postgres", "libsql", "d1", "http"] },
+        "transport": { "type": "string" },
+        "datasetId": { "type": "string", "minLength": 1 },
+        "connection": { "$ref": "#/definitions/nonSecretConnectionParams" },
+        "secretRef": { "$ref": "#/definitions/secretRef" },
+        "secretRefs": { "$ref": "#/definitions/namedSecretRefs" },
+        "secretConfigured": { "type": "boolean" }
+      }
     }
   },
   "properties": {

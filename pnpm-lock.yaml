@@ -20,6 +20,9 @@ importers:
       '@nicepro/cli':
         specifier: workspace:*
         version: link:apps/cli
+      '@nicepro/client':
+        specifier: workspace:*
+        version: link:packages/client
       '@nicepro/config':
         specifier: workspace:*
         version: link:packages/config
@@ -38,6 +41,9 @@ importers:
       '@nicepro/provider-d1':
         specifier: workspace:*
         version: link:packages/provider-d1
+      '@nicepro/provider-factory':
+        specifier: workspace:*
+        version: link:packages/provider-factory
       '@nicepro/provider-libsql':
         specifier: workspace:*
         version: link:packages/provider-libsql
@@ -116,18 +122,42 @@ importers:
 
   apps/cli:
     dependencies:
+      '@nicepro/app-hamsternest':
+        specifier: workspace:*
+        version: link:../../applications/hamsternest
+      '@nicepro/app-inventory':
+        specifier: workspace:*
+        version: link:../../applications/inventory
+      '@nicepro/app-prompts':
+        specifier: workspace:*
+        version: link:../../applications/prompts
       '@nicepro/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@nicepro/console':
+        specifier: workspace:*
+        version: link:../console
       '@nicepro/core':
         specifier: workspace:*
         version: link:../../packages/core
       '@nicepro/migration':
         specifier: workspace:*
         version: link:../../packages/migration
+      '@nicepro/provider-factory':
+        specifier: workspace:*
+        version: link:../../packages/provider-factory
       '@nicepro/query':
         specifier: workspace:*
         version: link:../../packages/query
+      '@nicepro/runtime-node':
+        specifier: workspace:*
+        version: link:../../packages/runtime-node
+      '@nicepro/storage-filesystem':
+        specifier: workspace:*
+        version: link:../../packages/storage-filesystem
+      hono:
+        specifier: ^4.7.4
+        version: 4.13.23
 
   apps/console:
     dependencies:
@@ -140,9 +170,14 @@ importers:
       '@nicepro/migration':
         specifier: workspace:*
         version: link:../../packages/migration
+      '@nicepro/provider-factory':
+        specifier: workspace:*
+        version: link:../../packages/provider-factory
       hono:
         specifier: ^4.7.4
         version: 4.13.23
+
+  packages/client: {}
 
   packages/config:
     dependencies:
@@ -178,6 +213,30 @@ importers:
       '@nicepro/core':
         specifier: workspace:*
         version: link:../core
+
+  packages/provider-factory:
+    dependencies:
+      '@nicepro/config':
+        specifier: workspace:*
+        version: link:../config
+      '@nicepro/connector-http':
+        specifier: workspace:*
+        version: link:../connector-http
+      '@nicepro/core':
+        specifier: workspace:*
+        version: link:../core
+      '@nicepro/provider-d1':
+        specifier: workspace:*
+        version: link:../provider-d1
+      '@nicepro/provider-libsql':
+        specifier: workspace:*
+        version: link:../provider-libsql
+      '@nicepro/provider-postgres':
+        specifier: workspace:*
+        version: link:../provider-postgres
+      '@nicepro/provider-sqlite':
+        specifier: workspace:*
+        version: link:../provider-sqlite
 
   packages/provider-libsql:
     dependencies:
@@ -237,6 +296,9 @@ importers:
       '@nicepro/core':
         specifier: workspace:*
         version: link:../core
+      '@nicepro/provider-factory':
+        specifier: workspace:*
+        version: link:../provider-factory
       '@nicepro/query':
         specifier: workspace:*
         version: link:../query

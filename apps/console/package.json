@@ -17,6 +17,7 @@
     "@nicepro/config": "workspace:*",
     "@nicepro/core": "workspace:*",
     "@nicepro/migration": "workspace:*",
+    "@nicepro/provider-factory": "workspace:*",
     "hono": "^4.7.4"
   }
 }

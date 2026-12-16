@@ -50,7 +50,7 @@ flowchart TD
 - [非业务第二示例](examples/inventory/application.plan.yaml)：用于验证核心没有写死仓鼠窝。
 - [源码提取快照](references/hamsternest-source-inventory.json)：路由、实体字段、表、源码行号与文件摘要，不含用户记录和密钥。
 
-`*.plan.yaml` 是待实施的配置规范示例，不是已经可执行的框架配置。实施阶段必须用 JSON Schema 验证、补全并将其转换为实际应用包，不能根据文件存在宣称集成已完成。
+`*.plan.yaml` 仅作为设计草案与 Schema 审计输入，不是运行期可执行配置。运行期唯一事实来源是 `applications/*` 下的 TypeScript 应用包（导出 `appManifest`，可使用 `pnpm nicepro init <appId>` 快速生成），部署连接与运行参数由 `nicepro.deploy.json` 与 `console-state.json` 管理。
 
 ## 首版完成定义
 

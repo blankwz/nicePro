@@ -20,7 +20,8 @@ export type ConfigKind =
   | "ApplicationDefinition"
   | "DeploymentProfiles"
   | "ConnectorDefinition"
-  | "QueryPack";
+  | "QueryPack"
+  | "DeploymentConfig";
 
 export type ValidationMode = "runtime" | "draft";
 
@@ -46,6 +47,7 @@ const SCHEMA_FILES: Record<ConfigKind, string> = {
   DeploymentProfiles: "profiles.schema.json",
   ConnectorDefinition: "connector.schema.json",
   QueryPack: "query-pack.schema.json",
+  DeploymentConfig: "deploy.schema.json",
 };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -395,12 +397,17 @@ export function validateConfigDocument(
   }
 
   const record = doc as Record<string, unknown>;
-  const kind = record.kind;
+  const inferredKind =
+    record.kind === undefined && typeof record.app === "string" && typeof record.stateFile === "string"
+      ? "DeploymentConfig"
+      : record.kind;
+  const kind = inferredKind;
   if (
     kind !== "ApplicationDefinition" &&
     kind !== "DeploymentProfiles" &&
     kind !== "ConnectorDefinition" &&
-    kind !== "QueryPack"
+    kind !== "QueryPack" &&
+    kind !== "DeploymentConfig"
   ) {
     return {
       valid: false,

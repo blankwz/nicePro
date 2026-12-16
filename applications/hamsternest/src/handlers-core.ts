@@ -452,32 +452,84 @@ export const itemSnapshotSaveHandler: PluginHandler = async (req, ctx, services)
 
 export const searchHandler: PluginHandler = async (req, ctx, services) => {
   const q = (req.query?.q ?? "").trim();
+  const zone = (req.query?.zone ?? "all").trim().toLowerCase();
   const limit = Math.min(Math.max(Number(req.query?.limit ?? 20) || 20, 1), 100);
   const p = pFor(services);
   if (!q) {
-    return { status: 200, data: { query: "", items: [], total: 0 } };
+    return { status: 200, data: { query: "", zone, total: 0, items: [], inbox: [], tasks: [] } };
   }
-  const pattern = `%${escapeLikePattern(q)}%`;
-  const res = await services.sql.execute<Record<string, unknown>>(
-    {
-      sql: `SELECT id, type, title, content, tags, note, source_url, created_at, updated_at FROM items WHERE deleted_at IS NULL AND (title LIKE ${p(1)} ESCAPE '\\' OR content LIKE ${p(2)} ESCAPE '\\' OR note LIKE ${p(3)} ESCAPE '\\') ORDER BY updated_at DESC LIMIT ${p(4)}`,
-      params: [
-        { type: "text", value: pattern },
-        { type: "text", value: pattern },
-        { type: "text", value: pattern },
-        { type: "int32", value: limit },
-      ],
-      operationId: "search.items",
-      readOnly: true,
-    },
-    ctx,
-  );
+  const pattern = `%${escapeLikePattern(q.toLowerCase())}%`;
+
+  let items: Record<string, unknown>[] = [];
+  let inbox: Record<string, unknown>[] = [];
+  let tasks: Record<string, unknown>[] = [];
+
+  if (zone === "all" || zone === "items") {
+    const res = await services.sql.execute<Record<string, unknown>>(
+      {
+        sql: `SELECT id, type, title, content, tags, note, source_url, created_at, updated_at FROM items WHERE deleted_at IS NULL AND (LOWER(title) LIKE ${p(1)} ESCAPE '\\' OR LOWER(content) LIKE ${p(2)} ESCAPE '\\' OR LOWER(note) LIKE ${p(3)} ESCAPE '\\' OR LOWER(source_url) LIKE ${p(4)} ESCAPE '\\' OR LOWER(CAST(tags AS TEXT)) LIKE ${p(5)} ESCAPE '\\') ORDER BY updated_at DESC LIMIT ${p(6)}`,
+        params: [
+          { type: "text", value: pattern },
+          { type: "text", value: pattern },
+          { type: "text", value: pattern },
+          { type: "text", value: pattern },
+          { type: "text", value: pattern },
+          { type: "int32", value: limit },
+        ],
+        operationId: "search.items",
+        readOnly: true,
+      },
+      ctx,
+    );
+    items = res.rows.map((r) => ({ ...r, tags: parseJsonValue(r.tags, []) }));
+  }
+
+  if (zone === "all" || zone === "inbox") {
+    const res = await services.sql.execute<Record<string, unknown>>(
+      {
+        sql: `SELECT id, type, title, content, tags, note, source, created_at, updated_at FROM inbox WHERE deleted_at IS NULL AND (LOWER(title) LIKE ${p(1)} ESCAPE '\\' OR LOWER(content) LIKE ${p(2)} ESCAPE '\\' OR LOWER(note) LIKE ${p(3)} ESCAPE '\\' OR LOWER(CAST(tags AS TEXT)) LIKE ${p(4)} ESCAPE '\\') ORDER BY updated_at DESC LIMIT ${p(5)}`,
+        params: [
+          { type: "text", value: pattern },
+          { type: "text", value: pattern },
+          { type: "text", value: pattern },
+          { type: "text", value: pattern },
+          { type: "int32", value: limit },
+        ],
+        operationId: "search.inbox",
+        readOnly: true,
+      },
+      ctx,
+    );
+    inbox = res.rows.map((r) => ({ ...r, tags: parseJsonValue(r.tags, []) }));
+  }
+
+  if (zone === "all" || zone === "tasks") {
+    const res = await services.sql.execute<Record<string, unknown>>(
+      {
+        sql: `SELECT id, title, content, status, tags, created_at, updated_at FROM tasks WHERE deleted_at IS NULL AND (LOWER(title) LIKE ${p(1)} ESCAPE '\\' OR LOWER(content) LIKE ${p(2)} ESCAPE '\\' OR LOWER(CAST(tags AS TEXT)) LIKE ${p(3)} ESCAPE '\\') ORDER BY updated_at DESC LIMIT ${p(4)}`,
+        params: [
+          { type: "text", value: pattern },
+          { type: "text", value: pattern },
+          { type: "text", value: pattern },
+          { type: "int32", value: limit },
+        ],
+        operationId: "search.tasks",
+        readOnly: true,
+      },
+      ctx,
+    );
+    tasks = res.rows.map((r) => ({ ...r, tags: parseJsonValue(r.tags, []) }));
+  }
+
   return {
     status: 200,
     data: {
       query: q,
-      total: res.rows.length,
-      items: res.rows.map((r) => ({ ...r, tags: parseJsonValue(r.tags, []) })),
+      zone,
+      total: items.length + inbox.length + tasks.length,
+      items,
+      inbox,
+      tasks,
     },
   };
 };

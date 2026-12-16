@@ -317,3 +317,13 @@ export function createPromptsKernel(options: {
     },
   });
 }
+
+export const appManifest = {
+  appId: "prompts-vault" as const,
+  schemaVersion: 1,
+  entities: PROMPTS_ENTITIES,
+  entityOrder: ["prompts", "prompt_runs"] as readonly string[],
+  routes: PROMPTS_ROUTES,
+  initializeSchema: initializePromptsSchema,
+  createKernel: createPromptsKernel,
+};

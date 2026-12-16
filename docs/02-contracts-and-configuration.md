@@ -109,7 +109,7 @@ operations 指向 generic.crud 模板、命名查询或应用插件。routes 决
 
 活动档案指定 appId、profileId、profileRevision、backendId 和 datasetId。backendId 表示服务实例身份；datasetId 表示数据集身份，迁移谱系由 manifest 记录。更换 Provider 不得因为沿用一个显示名称就被当作原数据集。
 
-本轮 examples 中的 *.plan.yaml 都采用这套对象结构，但只是规范草案。P0 需交付真实 JSON Schema 与静态校验器，随后在实现时逐个升级为可运行配置。
+`examples/` 中的 `*.plan.yaml` 仅作为设计草案与 JSON Schema 审计输入；运行期应用定义统一由 `applications/*` TypeScript 应用包导出 `appManifest`（见 `docs/05` 6.1 节 P13 口径决策），部署参数由 `nicepro.deploy.json` 与 `console-state.json` 承载。
 
 ## 6 四 Provider 的关键差异
 

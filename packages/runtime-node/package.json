@@ -1,31 +1,40 @@
 {
-  "name": "@nicepro/runtime-node",
-  "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
-  },
-  "scripts": {
-    "typecheck": "tsc --noEmit",
-    "build": "tsc -p tsconfig.json",
-    "probe": "node ./dist/probe.js"
-  },
-  "dependencies": {
-    "@hono/node-server": "^1.13.8",
-    "@libsql/client": "^0.14.0",
-    "@nicepro/config": "workspace:*",
-    "@nicepro/core": "workspace:*",
-    "@nicepro/query": "workspace:*",
-    "better-sqlite3": "^11.8.1",
-    "hono": "^4.7.4",
-    "pg": "^8.14.0"
-  },
-  "devDependencies": {
-    "@types/better-sqlite3": "^7.6.12",
-    "@types/pg": "^8.11.11"
-  }
+    "name":  "@nicepro/runtime-node",
+    "version":  "0.1.0",
+    "private":  true,
+    "type":  "module",
+    "exports":  {
+                    ".":  {
+                              "types":  "./dist/index.d.ts",
+                              "default":  "./dist/index.js"
+                          }
+                },
+    "scripts":  {
+                    "typecheck":  "tsc --noEmit",
+                    "build":  "tsc -p tsconfig.json",
+                    "probe":  "node ./dist/probe.js"
+                },
+    "dependencies":  {
+                         "@hono/node-server":  "^1.13.8",
+                         "@libsql/client":  "^0.14.0",
+                         "@nicepro/config":  "workspace:*",
+                         "@nicepro/core":  "workspace:*",
+                         "@nicepro/provider-factory":  "workspace:*",
+                         "@nicepro/query":  "workspace:*",
+                         "better-sqlite3":  "^11.8.1",
+                         "hono":  "^4.7.4",
+                         "pg":  "^8.14.0"
+                     },
+    "devDependencies":  {
+                            "@types/better-sqlite3":  "^7.6.12",
+                            "@types/pg":  "^8.11.11"
+                        },
+    "license":  "MIT",
+    "files":  [
+                  "dist",
+                  "README.md"
+              ],
+    "publishConfig":  {
+                          "access":  "restricted"
+                      }
 }

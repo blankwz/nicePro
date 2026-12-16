@@ -1,0 +1,24 @@
+{
+    "name":  "@nicepro/client",
+    "version":  "0.1.0",
+    "private":  true,
+    "license":  "MIT",
+    "type":  "module",
+    "files":  [
+                  "dist",
+                  "README.md"
+              ],
+    "publishConfig":  {
+                          "access":  "restricted"
+                      },
+    "exports":  {
+                    ".":  {
+                              "types":  "./dist/index.d.ts",
+                              "default":  "./dist/index.js"
+                          }
+                },
+    "scripts":  {
+                    "typecheck":  "tsc --noEmit",
+                    "build":  "tsc -p tsconfig.json"
+                }
+}

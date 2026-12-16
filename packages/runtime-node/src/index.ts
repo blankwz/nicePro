@@ -10,7 +10,10 @@ import {
   type ExecutionContext,
   type RuntimeKind,
 } from "@nicepro/core";
-import type { ApplicationKernel } from "@nicepro/query";
+import type { ApplicationKernel, RouteSpec } from "@nicepro/query";
+import { KernelHost } from "./kernel-host.js";
+
+export * from "./kernel-host.js";
 
 export interface NodeHealthInfo {
   readonly ok: true;
@@ -32,21 +35,44 @@ export function createNodeProbeApp(): Hono {
   return app;
 }
 
-export interface NodeServerOptions {
-  readonly kernel: ApplicationKernel;
-  readonly authVerifier: AuthVerifier;
-}
+export type NodeServerOptions =
+  | {
+      readonly kernel: ApplicationKernel;
+      readonly host?: undefined;
+      readonly routes?: readonly RouteSpec[];
+      readonly authVerifier: AuthVerifier;
+    }
+  | {
+      readonly host: KernelHost;
+      readonly kernel?: undefined;
+      readonly routes?: readonly RouteSpec[];
+      readonly authVerifier: AuthVerifier;
+    };
 
 export function createKernelHttpApp(options: NodeServerOptions): Hono {
-  const { kernel, authVerifier } = options;
+  const { authVerifier } = options;
+  const host = options.host;
+  const staticKernel = options.kernel;
   const app = new Hono();
 
   app.get("/health", (c) => {
+    if (host) {
+      const st = host.getStatus();
+      return c.json({
+        ok: true,
+        runtime: "node",
+        specVersion: SPEC_VERSION,
+        appId: st.appId,
+        activeProfileId: st.profileId,
+        provider: st.provider,
+        maintenanceMode: st.maintenanceMode,
+      });
+    }
     return c.json({
       ok: true,
       runtime: "node",
       specVersion: SPEC_VERSION,
-      appId: kernel.appId,
+      appId: staticKernel!.appId,
     });
   });
 
@@ -55,34 +81,45 @@ export function createKernelHttpApp(options: NodeServerOptions): Hono {
     if (!principal) {
       return c.json({ error: { code: "UNAUTHORIZED", message: "Authentication required" } }, 401);
     }
-    const desc = await kernel.describeBackend();
+    if (host) {
+      const slot = host.current();
+      if (!slot) {
+        return c.json(
+          { error: { code: "UNAVAILABLE", message: "No active data source profile" } },
+          503,
+        );
+      }
+      const desc = await slot.kernel.describeBackend();
+      return c.json({
+        appId: slot.kernel.appId,
+        profileId: slot.kernel.profileId,
+        profileRevision: slot.kernel.profileRevision,
+        backend: desc,
+      });
+    }
+    const desc = await staticKernel!.describeBackend();
     return c.json({
-      appId: kernel.appId,
-      profileId: kernel.profileId,
-      profileRevision: kernel.profileRevision,
+      appId: staticKernel!.appId,
+      profileId: staticKernel!.profileId,
+      profileRevision: staticKernel!.profileRevision,
       backend: desc,
     });
   });
 
-  for (const route of kernel.routes) {
-    const method = route.method.toLowerCase() as "get" | "post" | "put" | "patch" | "delete";
-    app[method](route.path, async (c) => {
+  const routeList = options.routes ?? (host ? host.current()?.kernel.routes ?? [] : staticKernel!.routes);
+
+  for (const route of routeList) {
+    const method = route.method.toLowerCase() as "get" | "post" | "put" | "patch" | "delete" | "head";
+    const isWrite = method === "post" || method === "put" || method === "patch" || method === "delete";
+
+    const registerMethod = method === "head" ? "get" : method;
+    app[registerMethod](route.path, async (c) => {
       try {
         const verified = await authVerifier.verify(c.req.raw);
         const principal = verified ?? (route.public ? { id: "anonymous", scopes: ["public"] } : null);
         if (!principal) {
           throw new NiceProError({ code: "UNAUTHORIZED", message: "Authentication required" });
         }
-
-        const requestId = c.req.header("x-request-id") ?? crypto.randomUUID();
-        const ctx: ExecutionContext = {
-          appId: kernel.appId,
-          profileId: kernel.profileId,
-          profileRevision: kernel.profileRevision,
-          requestId,
-          principal,
-          signal: c.req.raw.signal,
-        };
 
         let body: unknown = undefined;
         if (method === "post" || method === "put" || method === "patch") {
@@ -99,19 +136,37 @@ export function createKernelHttpApp(options: NodeServerOptions): Hono {
           }
         }
 
+        const requestId = c.req.header("x-request-id") ?? crypto.randomUUID();
         const ifMatch = c.req.header("if-match");
         const idempotencyKey = c.req.header("idempotency-key");
-        const res = await kernel.executeOperation(
-          route.operation,
-          {
-            params: c.req.param(),
-            query: c.req.query(),
-            body,
-            ...(ifMatch !== undefined ? { ifMatch } : {}),
-            ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
-          },
-          ctx,
-        );
+        const params = c.req.param();
+        const query = c.req.query();
+
+        const executeWithKernel = async (kernel: ApplicationKernel) => {
+          const ctx: ExecutionContext = {
+            appId: kernel.appId,
+            profileId: kernel.profileId,
+            profileRevision: kernel.profileRevision,
+            requestId,
+            principal,
+            signal: c.req.raw.signal,
+          };
+          return kernel.executeOperation(
+            route.operation,
+            {
+              params,
+              query,
+              body,
+              ...(ifMatch !== undefined ? { ifMatch } : {}),
+              ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+            },
+            ctx,
+          );
+        };
+
+        const res = host
+          ? await host.trackRequest(isWrite, (slot) => executeWithKernel(slot.kernel))
+          : await executeWithKernel(staticKernel!);
 
         if (res.etag) {
           c.header("ETag", res.etag);
@@ -159,7 +214,7 @@ export async function startNodeHttpServer(
   port = 0,
   hostname = "127.0.0.1",
 ): Promise<RunningHttpServer> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const server = serve(
       {
         fetch: app.fetch,
@@ -177,5 +232,8 @@ export async function startNodeHttpServer(
         });
       },
     );
+    server.on("error", (err: Error) => {
+      reject(err);
+    });
   });
 }

@@ -4,12 +4,20 @@ import path from "node:path";
 import { Hono } from "hono";
 import {
   NiceProError,
+  parseSecretRef,
+  redactString,
   redactValue,
   type AuthVerifier,
+  type ConnectorDescription,
   type ProviderDescription,
 } from "@nicepro/core";
 import { validateConfigDocument } from "@nicepro/config";
 import { verifyMigrationBundle, type MigrationManifest } from "@nicepro/migration";
+import {
+  assertSafeConnectionParams,
+  assertValidSecretRefs,
+  type ConnectionParamValue,
+} from "@nicepro/provider-factory";
 
 export interface ManagedProfile {
   readonly id: string;
@@ -18,10 +26,37 @@ export interface ManagedProfile {
   readonly provider: "sqlite" | "postgres" | "libsql" | "d1" | "http";
   readonly transport?: string;
   readonly datasetId: string;
+  readonly connection?: Readonly<Record<string, ConnectionParamValue>>;
   readonly secretRef?: string;
+  readonly secretRefs?: Readonly<Record<string, string>>;
   readonly secretConfigured: boolean;
   readonly verified: boolean;
-  readonly description?: ProviderDescription;
+  readonly description?: ProviderDescription | ConnectorDescription;
+}
+
+export interface ConsoleAuditEntry {
+  readonly timestamp: string;
+  readonly action: "save_profile" | "diagnose" | "init_schema" | "activate" | "maintenance" | "verify_bundle";
+  readonly profileId?: string;
+  readonly datasetId?: string;
+  readonly outcome: "success" | "failed" | "rolled_back";
+  readonly profileRevision?: string;
+  readonly detail?: string;
+}
+
+export interface RuntimeStatusSnapshot {
+  readonly active: boolean;
+  readonly appId: string;
+  readonly profileId: string | null;
+  readonly profileRevision: string | null;
+  readonly provider: string | null;
+  readonly transport: string | null;
+  readonly dialect?: string | null;
+  readonly backendId: string | null;
+  readonly datasetId: string | null;
+  readonly maintenanceMode: boolean;
+  readonly inFlightRequests?: number;
+  readonly description?: ProviderDescription | null;
 }
 
 export interface MigrationVerificationRecord {
@@ -34,10 +69,21 @@ export interface MigrationVerificationRecord {
   readonly error?: string;
 }
 
+export interface BackupStatusSnapshot {
+  readonly timestamp: string;
+  readonly ok: boolean;
+  readonly profileId?: string;
+  readonly backupDir?: string;
+  readonly retainedCount?: number;
+  readonly error?: string;
+}
+
 export interface ConsoleActiveState {
   readonly activeProfileId: string | null;
   readonly profileRevision: string;
   readonly maintenanceMode: boolean;
+  readonly runtime?: RuntimeStatusSnapshot | null;
+  readonly lastBackup?: BackupStatusSnapshot | null;
 }
 
 export interface PersistedConsoleState {
@@ -47,6 +93,7 @@ export interface PersistedConsoleState {
   readonly maintenanceMode: boolean;
   readonly profiles: readonly ManagedProfile[];
   readonly lastMigrationVerification?: MigrationVerificationRecord;
+  readonly auditLog?: readonly ConsoleAuditEntry[];
 }
 
 export interface ConsoleService {
@@ -54,11 +101,19 @@ export interface ConsoleService {
   saveProfile(profile: Omit<ManagedProfile, "verified">): Promise<ManagedProfile>;
   diagnoseProfile(
     profileId: string,
-  ): Promise<{ ok: boolean; profileId: string; description?: ProviderDescription; error?: string }>;
+  ): Promise<{
+    ok: boolean;
+    profileId: string;
+    description?: ProviderDescription | ConnectorDescription;
+    error?: string;
+  }>;
   activateProfile(
     profileId: string,
     confirmDatasetId: string,
   ): Promise<{ activeProfileId: string; profileRevision: string }>;
+  initSchema?(
+    profileId: string,
+  ): Promise<{ ok: true; profileId: string; appId: string; dialect: string }>;
   getActiveState(): Promise<ConsoleActiveState>;
   setMaintenanceMode(enabled: boolean): Promise<ConsoleActiveState>;
   verifyBundle(
@@ -66,6 +121,21 @@ export interface ConsoleService {
     expectedAppId?: string,
   ): Promise<{ ok: true; manifest: MigrationManifest }>;
   getLastMigrationVerification(): Promise<MigrationVerificationRecord | null>;
+  getAuditLog?(): Promise<readonly ConsoleAuditEntry[]>;
+}
+
+export interface DefaultConsoleServiceOptions {
+  readonly stateFilePath?: string;
+  readonly diagnoseTimeoutMs?: number;
+  readonly activateFn?: (
+    profile: ManagedProfile,
+    confirmDatasetId: string,
+    nextRevision: string,
+  ) => Promise<{ readonly description?: ProviderDescription } | void>;
+  readonly initSchemaFn?: (profile: ManagedProfile) => Promise<{ readonly dialect: string }>;
+  readonly onMaintenanceChange?: (enabled: boolean) => void;
+  readonly getRuntimeStatus?: () => RuntimeStatusSnapshot | null;
+  readonly getBackupStatus?: () => BackupStatusSnapshot | null;
 }
 
 const VALID_PROVIDERS = new Set(["sqlite", "postgres", "libsql", "d1", "http"]);
@@ -95,6 +165,20 @@ function sanitizeProfileInput(input: Omit<ManagedProfile, "verified">): Omit<Man
       message: "SQL profiles cannot use provider=\"http\"",
     });
   }
+
+  const connection = assertSafeConnectionParams(
+    input.connection as Readonly<Record<string, unknown>> | undefined,
+  );
+  const secretRefs = assertValidSecretRefs(
+    input.secretRefs as Readonly<Record<string, unknown>> | undefined,
+  );
+  if (input.secretRef) {
+    parseSecretRef(String(input.secretRef));
+  }
+
+  const hasSecretRef =
+    Boolean(input.secretRef) || (secretRefs !== undefined && Object.keys(secretRefs).length > 0);
+
   // Explicitly pick only safe metadata fields so raw passwords/tokens/DSNs are never persisted
   return {
     id: String(input.id),
@@ -103,8 +187,10 @@ function sanitizeProfileInput(input: Omit<ManagedProfile, "verified">): Omit<Man
     provider: input.provider,
     ...(input.transport ? { transport: String(input.transport) } : {}),
     datasetId: String(input.datasetId),
+    ...(connection && Object.keys(connection).length > 0 ? { connection } : {}),
     ...(input.secretRef ? { secretRef: String(input.secretRef) } : {}),
-    secretConfigured: Boolean(input.secretConfigured),
+    ...(secretRefs && Object.keys(secretRefs).length > 0 ? { secretRefs } : {}),
+    secretConfigured: Boolean(input.secretConfigured || hasSecretRef),
     ...(input.description ? { description: input.description } : {}),
   };
 }
@@ -115,6 +201,30 @@ function writeJsonAtomic(filePath: string, data: unknown): void {
   fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), "utf8");
   fs.renameSync(tmpPath, filePath);
 }
+
+async function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new NiceProError({
+              code: "TIMEOUT",
+              message: `${label} timed out after ${timeoutMs}ms`,
+              retryable: false,
+            }),
+          );
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+const MAX_AUDIT_ENTRIES = 200;
 
 /**
  * ConsoleService supporting both in-memory (when stateFilePath is omitted) and
@@ -128,15 +238,46 @@ export class DefaultConsoleService implements ConsoleService {
   private revisionCounter = 1;
   private maintenanceMode = false;
   private lastMigrationVerification: MigrationVerificationRecord | undefined;
+  private auditLog: ConsoleAuditEntry[] = [];
   private readonly stateFilePath?: string;
+  private readonly diagnoseTimeoutMs: number;
+  private readonly activateFn?: DefaultConsoleServiceOptions["activateFn"];
+  private readonly initSchemaFn?: DefaultConsoleServiceOptions["initSchemaFn"];
+  private readonly onMaintenanceChange?: DefaultConsoleServiceOptions["onMaintenanceChange"];
+  private readonly getRuntimeStatus?: DefaultConsoleServiceOptions["getRuntimeStatus"];
+  private readonly getBackupStatus?: DefaultConsoleServiceOptions["getBackupStatus"];
 
   constructor(
-    private readonly diagnoseFn: (profile: ManagedProfile) => Promise<ProviderDescription>,
-    options?: { readonly stateFilePath?: string },
+    private readonly diagnoseFn: (
+      profile: ManagedProfile,
+    ) => Promise<ProviderDescription | ConnectorDescription>,
+    options?: DefaultConsoleServiceOptions,
   ) {
+    this.diagnoseTimeoutMs = options?.diagnoseTimeoutMs ?? 10_000;
+    this.activateFn = options?.activateFn;
+    this.initSchemaFn = options?.initSchemaFn;
+    this.onMaintenanceChange = options?.onMaintenanceChange;
+    this.getRuntimeStatus = options?.getRuntimeStatus;
+    this.getBackupStatus = options?.getBackupStatus;
     if (options?.stateFilePath) {
       this.stateFilePath = options.stateFilePath;
       this.loadFromDisk();
+    }
+  }
+
+  private recordAudit(entry: Omit<ConsoleAuditEntry, "timestamp">): void {
+    const clean: ConsoleAuditEntry = {
+      timestamp: new Date().toISOString(),
+      action: entry.action,
+      ...(entry.profileId ? { profileId: entry.profileId } : {}),
+      ...(entry.datasetId ? { datasetId: entry.datasetId } : {}),
+      outcome: entry.outcome,
+      ...(entry.profileRevision ? { profileRevision: entry.profileRevision } : {}),
+      ...(entry.detail ? { detail: redactString(entry.detail) } : {}),
+    };
+    this.auditLog.push(clean);
+    if (this.auditLog.length > MAX_AUDIT_ENTRIES) {
+      this.auditLog = this.auditLog.slice(-MAX_AUDIT_ENTRIES);
     }
   }
 
@@ -159,6 +300,7 @@ export class DefaultConsoleService implements ConsoleService {
     this.revisionCounter = typeof raw.revisionCounter === "number" ? raw.revisionCounter : 1;
     this.maintenanceMode = Boolean(raw.maintenanceMode);
     this.lastMigrationVerification = raw.lastMigrationVerification;
+    this.auditLog = Array.isArray(raw.auditLog) ? [...raw.auditLog] : [];
   }
 
   private persistToDisk(): void {
@@ -172,6 +314,7 @@ export class DefaultConsoleService implements ConsoleService {
       ...(this.lastMigrationVerification
         ? { lastMigrationVerification: this.lastMigrationVerification }
         : {}),
+      ...(this.auditLog.length > 0 ? { auditLog: this.auditLog } : {}),
     };
     writeJsonAtomic(this.stateFilePath, state);
   }
@@ -184,6 +327,13 @@ export class DefaultConsoleService implements ConsoleService {
     const clean = sanitizeProfileInput(profile);
     const saved: ManagedProfile = { ...clean, verified: false };
     this.profiles.set(saved.id, saved);
+    this.recordAudit({
+      action: "save_profile",
+      profileId: saved.id,
+      datasetId: saved.datasetId,
+      outcome: "success",
+      detail: `provider=${saved.provider}`,
+    });
     this.persistToDisk();
     return saved;
   }
@@ -194,15 +344,35 @@ export class DefaultConsoleService implements ConsoleService {
       throw new NiceProError({ code: "NOT_FOUND", message: `Profile "${profileId}" not found` });
     }
     try {
-      const description = await this.diagnoseFn(prof);
+      const description = await runWithTimeout(
+        this.diagnoseFn(prof),
+        this.diagnoseTimeoutMs,
+        `Profile "${profileId}" diagnosis`,
+      );
       this.profiles.set(profileId, { ...prof, verified: true, description });
+      this.recordAudit({
+        action: "diagnose",
+        profileId,
+        datasetId: prof.datasetId,
+        outcome: "success",
+        detail: description.kind === "sql" ? `provider=${description.provider}` : `connector=${description.connectorId}`,
+      });
       this.persistToDisk();
       return { ok: true, profileId, description };
     } catch (err) {
+      const safeMsg = redactString(err instanceof Error ? err.message : String(err));
+      this.recordAudit({
+        action: "diagnose",
+        profileId,
+        datasetId: prof.datasetId,
+        outcome: "failed",
+        detail: safeMsg,
+      });
+      this.persistToDisk();
       return {
         ok: false,
         profileId,
-        error: err instanceof Error ? err.message : String(err),
+        error: safeMsg,
       };
     }
   }
@@ -224,22 +394,107 @@ export class DefaultConsoleService implements ConsoleService {
         message: `Dataset confirmation mismatch: expected "${prof.datasetId}", got "${confirmDatasetId}"`,
       });
     }
+
+    const nextRevision = `rev-${this.revisionCounter + 1}`;
+    if (this.activateFn) {
+      try {
+        const res = await this.activateFn(prof, confirmDatasetId, nextRevision);
+        if (res && res.description) {
+          this.profiles.set(profileId, { ...prof, description: res.description });
+        }
+      } catch (err) {
+        const safeMsg = redactString(err instanceof Error ? err.message : String(err));
+        this.recordAudit({
+          action: "activate",
+          profileId,
+          datasetId: confirmDatasetId,
+          outcome: "rolled_back",
+          detail: safeMsg,
+        });
+        this.persistToDisk();
+        throw err;
+      }
+    }
+
     this.activeProfileId = profileId;
     this.revisionCounter++;
+    this.recordAudit({
+      action: "activate",
+      profileId,
+      datasetId: confirmDatasetId,
+      outcome: "success",
+      profileRevision: `rev-${this.revisionCounter}`,
+    });
     this.persistToDisk();
     return { activeProfileId: profileId, profileRevision: `rev-${this.revisionCounter}` };
   }
 
+  public async initSchema(
+    profileId: string,
+  ): Promise<{ ok: true; profileId: string; appId: string; dialect: string }> {
+    const prof = this.profiles.get(profileId);
+    if (!prof) {
+      throw new NiceProError({ code: "NOT_FOUND", message: `Profile "${profileId}" not found` });
+    }
+    if (prof.kind !== "sql") {
+      throw new NiceProError({
+        code: "VALIDATION_ERROR",
+        message: `Profile "${profileId}" is not a SQL profile; schema initialization only applies to SQL databases`,
+      });
+    }
+    if (!this.initSchemaFn) {
+      throw new NiceProError({
+        code: "UNSUPPORTED_CAPABILITY",
+        message: "Schema initialization hook is not configured on this Console instance; run `nicepro db init` via CLI",
+      });
+    }
+    try {
+      const res = await this.initSchemaFn(prof);
+      this.recordAudit({
+        action: "init_schema",
+        profileId,
+        datasetId: prof.datasetId,
+        outcome: "success",
+        detail: `dialect=${res.dialect}`,
+      });
+      this.persistToDisk();
+      return { ok: true, profileId, appId: prof.appId, dialect: res.dialect };
+    } catch (err) {
+      const safeMsg = redactString(err instanceof Error ? err.message : String(err));
+      this.recordAudit({
+        action: "init_schema",
+        profileId,
+        datasetId: prof.datasetId,
+        outcome: "failed",
+        detail: safeMsg,
+      });
+      this.persistToDisk();
+      throw err;
+    }
+  }
+
   public async getActiveState(): Promise<ConsoleActiveState> {
+    const runtime = this.getRuntimeStatus ? this.getRuntimeStatus() : undefined;
+    const lastBackup = this.getBackupStatus ? this.getBackupStatus() : undefined;
     return {
-      activeProfileId: this.activeProfileId,
-      profileRevision: `rev-${this.revisionCounter}`,
-      maintenanceMode: this.maintenanceMode,
+      activeProfileId: runtime?.profileId ?? this.activeProfileId,
+      profileRevision: runtime?.profileRevision ?? `rev-${this.revisionCounter}`,
+      maintenanceMode: runtime?.maintenanceMode ?? this.maintenanceMode,
+      ...(runtime !== undefined ? { runtime } : {}),
+      ...(lastBackup !== undefined ? { lastBackup } : {}),
     };
   }
 
   public async setMaintenanceMode(enabled: boolean): Promise<ConsoleActiveState> {
     this.maintenanceMode = Boolean(enabled);
+    if (this.onMaintenanceChange) {
+      this.onMaintenanceChange(this.maintenanceMode);
+    }
+    this.recordAudit({
+      action: "maintenance",
+      outcome: "success",
+      detail: `maintenanceMode=${this.maintenanceMode}`,
+    });
     this.persistToDisk();
     return this.getActiveState();
   }
@@ -261,15 +516,26 @@ export class DefaultConsoleService implements ConsoleService {
         appId: res.manifest.appId,
         canonicalDigest: res.manifest.canonicalDigest,
       };
+      this.recordAudit({
+        action: "verify_bundle",
+        outcome: "success",
+        detail: `exportId=${res.manifest.exportId}`,
+      });
       this.persistToDisk();
       return res;
     } catch (err) {
+      const safeMsg = redactString(err instanceof Error ? err.message : String(err));
       this.lastMigrationVerification = {
         bundleDir,
         verifiedAt: new Date().toISOString(),
         ok: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: safeMsg,
       };
+      this.recordAudit({
+        action: "verify_bundle",
+        outcome: "failed",
+        detail: safeMsg,
+      });
       this.persistToDisk();
       throw err;
     }
@@ -278,18 +544,34 @@ export class DefaultConsoleService implements ConsoleService {
   public async getLastMigrationVerification(): Promise<MigrationVerificationRecord | null> {
     return this.lastMigrationVerification ?? null;
   }
+
+  public async getAuditLog(): Promise<readonly ConsoleAuditEntry[]> {
+    return [...this.auditLog];
+  }
 }
 
 export class FileBackedConsoleService extends DefaultConsoleService {
   constructor(
     stateFilePath: string,
-    diagnoseFn: (profile: ManagedProfile) => Promise<ProviderDescription>,
+    diagnoseFn: (profile: ManagedProfile) => Promise<ProviderDescription | ConnectorDescription>,
+    options?: Omit<DefaultConsoleServiceOptions, "stateFilePath">,
   ) {
-    super(diagnoseFn, { stateFilePath });
+    super(diagnoseFn, { ...options, stateFilePath });
   }
 }
 
-function renderConsoleHtml(): string {
+function escapeHtmlAttr(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => {
+    if (ch === "&") return "&amp;";
+    if (ch === "<") return "&lt;";
+    if (ch === ">") return "&gt;";
+    if (ch === '"') return "&quot;";
+    return "&#39;";
+  });
+}
+
+function renderConsoleHtml(defaultAppId = "hamsternest"): string {
+  const safeDefaultAppId = escapeHtmlAttr(defaultAppId);
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -405,7 +687,10 @@ function renderConsoleHtml(): string {
   <div class="arch-card">
     <div class="arch-title">
       <h2>实时运行架构（你现在看到的系统是如何工作的）</h2>
-      <span id="active-banner" class="pill neutral">尚未连接后端</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <span id="backup-banner" class="pill neutral">定时备份: 未配置</span>
+        <span id="active-banner" class="pill neutral">尚未连接后端</span>
+      </div>
     </div>
     <div class="arch-flow">
       <div class="node">
@@ -495,7 +780,7 @@ function renderConsoleHtml(): string {
         <details>
           <summary>高级技术参数（已按所选卡片自动填好，一般不用改）</summary>
           <div class="form-grid" style="margin-top:12px">
-            <label>应用 ID<input type="text" name="appId" id="f-app" required value="hamsternest"></label>
+            <label>应用 ID<input type="text" name="appId" id="f-app" required value="${safeDefaultAppId}"></label>
             <label>接入类型
               <select name="kind" id="f-kind">
                 <option value="sql">SQL Provider</option>
@@ -520,6 +805,18 @@ function renderConsoleHtml(): string {
                 <option value="d1-rest">d1-rest</option>
                 <option value="http-api">http-api</option>
               </select>
+            </label>
+            <label>非密连接参数：SQLite 文件路径 <span>仅 sqlite 填</span>
+              <input type="text" name="connFilePath" id="f-conn-file" placeholder="./data/app.sqlite">
+            </label>
+            <label>非密连接参数：远程 URL <span>libsql / http 填，不含密码</span>
+              <input type="text" name="connUrl" id="f-conn-url" placeholder="http://127.0.0.1:18080">
+            </label>
+            <label>非密连接参数：D1 Account ID <span>仅 d1-rest 填</span>
+              <input type="text" name="connAccountId" id="f-conn-account" placeholder="cloudflare-account-id">
+            </label>
+            <label>非密连接参数：D1 Database ID <span>仅 d1-rest 填</span>
+              <input type="text" name="connDatabaseId" id="f-conn-dbid" placeholder="cloudflare-d1-id">
             </label>
             <label>密钥引用名（SecretRef，不填明文密码）
               <input type="text" name="secretRef" id="f-secret" placeholder="env:NICEPRO_PG_DSN">
@@ -674,14 +971,36 @@ async function refresh() {
     $('conn-pill').textContent = '已连接';
 
     const active = data.active;
+    const runtime = active.runtime || null;
     const profiles = data.profiles || [];
-    const activeProf = profiles.find((p) => p.id === active.activeProfileId) || null;
+    const effectiveActiveId = (runtime && runtime.profileId) || active.activeProfileId;
+    const activeProf = profiles.find((p) => p.id === effectiveActiveId) || null;
 
     $('active-banner').className = 'pill ' + (active.maintenanceMode ? 'warn' : 'ok');
     $('active-banner').textContent = (active.maintenanceMode ? '维护只读模式' : '正常运行') + ' · 版本 ' + active.profileRevision;
+    if (active.lastBackup) {
+      $('backup-banner').className = 'pill ' + (active.lastBackup.ok ? 'ok' : 'warn');
+      $('backup-banner').textContent = active.lastBackup.ok
+        ? '最近备份: ' + active.lastBackup.timestamp.slice(0, 19).replace('T', ' ') + ' (成功)'
+        : '最近备份失败: ' + (active.lastBackup.error || '未知错误');
+    } else {
+      $('backup-banner').className = 'pill neutral';
+      $('backup-banner').textContent = '定时备份: 暂无记录';
+    }
     $('arch-mode').textContent = active.maintenanceMode ? '维护只读中（禁止写入）' : '正常运行中';
 
-    if (activeProf) {
+    if (runtime && runtime.appId) {
+      $('f-app').value = runtime.appId;
+    }
+
+    if (runtime && runtime.active) {
+      $('arch-app').textContent = runtime.appId || (activeProf ? activeProf.appId : 'nicePro');
+      $('arch-db-node').className = 'node active';
+      $('arch-db-name').textContent = (PROVIDER_LABELS[runtime.provider] || runtime.provider) + ' (' + runtime.profileId + ')';
+      $('arch-db-desc').textContent = '实时后端: ' + runtime.backendId + ' · 数据集: ' + runtime.datasetId + ' · 传输: ' + runtime.transport;
+      if (runtime.description) renderCaps(runtime.description);
+      else if (activeProf && activeProf.description) renderCaps(activeProf.description);
+    } else if (activeProf) {
       $('arch-app').textContent = activeProf.appId;
       $('arch-db-node').className = 'node active';
       $('arch-db-name').textContent = (PROVIDER_LABELS[activeProf.provider] || activeProf.provider) + ' (' + activeProf.id + ')';
@@ -702,48 +1021,103 @@ async function refresh() {
     }
     list.innerHTML = '';
     for (const p of profiles) {
-      const isAct = p.id === active.activeProfileId;
+      const isAct = p.id === effectiveActiveId;
       const el = document.createElement('div');
       el.className = 'prof-item' + (isAct ? ' is-active' : '');
-      el.innerHTML =
-        '<div>' +
-          '<strong>' + p.id + '</strong> ' +
-          '<span class="pill neutral">' + (PROVIDER_LABELS[p.provider] || p.provider) + '</span> ' +
-          '<span class="pill ' + (p.verified ? 'ok' : 'warn') + '">' + (p.verified ? '✓ 已体检' : '待体检') + '</span> ' +
-          (isAct ? '<span class="pill ok">★ 当前正在使用</span>' : '') +
-          '<div class="sub" style="margin:4px 0 0">应用: ' + p.appId + ' · 数据集确认名: <code>' + p.datasetId + '</code></div>' +
-        '</div>' +
-        '<div style="display:flex;gap:8px">' +
-          '<button type="button" class="ghost sm" data-diag="' + p.id + '">体检连通性</button>' +
-          (p.verified && !isAct ? '<button type="button" class="ok-btn sm" data-pick="' + p.id + '" data-ds="' + p.datasetId + '">去启用</button>' : '') +
-        '</div>';
-      list.appendChild(el);
-    }
 
-    list.querySelectorAll('button[data-diag]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = btn.getAttribute('data-diag');
-        const r = await fetch('/admin/profiles/' + encodeURIComponent(id) + '/diagnose', { method: 'POST', headers: headers() });
+      const info = document.createElement('div');
+      const strong = document.createElement('strong');
+      strong.textContent = p.id;
+      info.appendChild(strong);
+      info.appendChild(document.createTextNode(' '));
+
+      const provPill = document.createElement('span');
+      provPill.className = 'pill neutral';
+      provPill.textContent = PROVIDER_LABELS[p.provider] || p.provider;
+      info.appendChild(provPill);
+      info.appendChild(document.createTextNode(' '));
+
+      const verPill = document.createElement('span');
+      verPill.className = 'pill ' + (p.verified ? 'ok' : 'warn');
+      verPill.textContent = p.verified ? '✓ 已体检' : '待体检';
+      info.appendChild(verPill);
+
+      if (isAct) {
+        info.appendChild(document.createTextNode(' '));
+        const actPill = document.createElement('span');
+        actPill.className = 'pill ok';
+        actPill.textContent = '★ 当前正在使用';
+        info.appendChild(actPill);
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'sub';
+      meta.style.margin = '4px 0 0';
+      meta.appendChild(document.createTextNode('应用: ' + p.appId + ' · 数据集确认名: '));
+      const dsCode = document.createElement('code');
+      dsCode.textContent = p.datasetId;
+      meta.appendChild(dsCode);
+      info.appendChild(meta);
+
+      const actions = document.createElement('div');
+      actions.style.display = 'flex';
+      actions.style.gap = '8px';
+      actions.style.flexWrap = 'wrap';
+
+      const diagBtn = document.createElement('button');
+      diagBtn.type = 'button';
+      diagBtn.className = 'ghost sm';
+      diagBtn.textContent = '体检连通性';
+      diagBtn.addEventListener('click', async () => {
+        const r = await fetch('/admin/profiles/' + encodeURIComponent(p.id) + '/diagnose', { method: 'POST', headers: headers() });
         const d = await r.json();
         $('diagnose-output').textContent = JSON.stringify(d, null, 2);
         if (d.ok) {
           renderCaps(d.description);
-          notify('✓ 体检通过：' + id + ' 连通正常');
+          notify('✓ 体检通过：' + p.id + ' 连通正常');
         } else {
           notify('✗ 体检失败：' + (d.error || '无法连接'), true);
         }
         await refresh();
       });
-    });
+      actions.appendChild(diagBtn);
 
-    list.querySelectorAll('button[data-pick]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        $('act-id').value = btn.getAttribute('data-pick');
-        $('act-ds').value = btn.getAttribute('data-ds');
-        document.querySelector('.tab[data-tab="migration"]').click();
-        notify('已填入切换区，核对数据集名后点「确认启用该数据源」即可');
-      });
-    });
+      if (p.kind === 'sql') {
+        const initBtn = document.createElement('button');
+        initBtn.type = 'button';
+        initBtn.className = 'ghost sm';
+        initBtn.textContent = '初始化表结构';
+        initBtn.addEventListener('click', async () => {
+          const r = await fetch('/admin/profiles/' + encodeURIComponent(p.id) + '/init-schema', { method: 'POST', headers: headers() });
+          const d = await r.json();
+          if (r.ok && d.ok) {
+            notify('✓ 已初始化表结构：' + p.id + ' (' + d.dialect + ')');
+          } else {
+            notify('✗ 初始化表结构失败：' + (d.error || '未知错误'), true);
+          }
+          await refresh();
+        });
+        actions.appendChild(initBtn);
+      }
+
+      if (p.verified && !isAct) {
+        const pickBtn = document.createElement('button');
+        pickBtn.type = 'button';
+        pickBtn.className = 'ok-btn sm';
+        pickBtn.textContent = '去启用';
+        pickBtn.addEventListener('click', () => {
+          $('act-id').value = p.id;
+          $('act-ds').value = p.datasetId;
+          document.querySelector('.tab[data-tab="migration"]').click();
+          notify('已填入切换区，核对数据集名后点「确认启用该数据源」即可');
+        });
+        actions.appendChild(pickBtn);
+      }
+
+      el.appendChild(info);
+      el.appendChild(actions);
+      list.appendChild(el);
+    }
   } catch (err) {
     notify('请求失败：' + err.message, true);
   }
@@ -766,11 +1140,28 @@ $('btn-maint-off').addEventListener('click', async () => {
 $('profile-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const fd = new FormData(e.target);
+  const provider = fd.get('provider');
+  const connection = {};
+  if (fd.get('connFilePath')) connection.filePath = String(fd.get('connFilePath')).trim();
+  if (fd.get('connUrl')) connection[provider === 'http' ? 'baseUrl' : 'url'] = String(fd.get('connUrl')).trim();
+  if (fd.get('connAccountId')) connection.accountId = String(fd.get('connAccountId')).trim();
+  if (fd.get('connDatabaseId')) connection.databaseId = String(fd.get('connDatabaseId')).trim();
+  const secretRef = fd.get('secretRef') ? String(fd.get('secretRef')).trim() : undefined;
+  const secretRefs = {};
+  if (secretRef) {
+    if (provider === 'postgres') secretRefs.connectionString = secretRef;
+    else if (provider === 'libsql') secretRefs.authToken = secretRef;
+    else if (provider === 'd1') secretRefs.apiToken = secretRef;
+    else if (provider === 'http') secretRefs.bearerToken = secretRef;
+  }
   const payload = {
     id: fd.get('id'), appId: fd.get('appId'), kind: fd.get('kind'),
-    provider: fd.get('provider'), transport: fd.get('transport') || undefined,
-    datasetId: fd.get('datasetId'), secretRef: fd.get('secretRef') || undefined,
-    secretConfigured: Boolean(fd.get('secretRef'))
+    provider, transport: fd.get('transport') || undefined,
+    datasetId: fd.get('datasetId'),
+    ...(Object.keys(connection).length > 0 ? { connection } : {}),
+    ...(secretRef ? { secretRef } : {}),
+    ...(Object.keys(secretRefs).length > 0 ? { secretRefs } : {}),
+    secretConfigured: Boolean(secretRef)
   };
   const r = await fetch('/admin/profiles', { method: 'POST', headers: headers(), body: JSON.stringify(payload) });
   const d = await r.json();
@@ -818,8 +1209,9 @@ if (qs.get('token')) {
 export function createConsoleApp(options: {
   readonly service: ConsoleService;
   readonly authVerifier: AuthVerifier;
+  readonly defaultAppId?: string;
 }): Hono {
-  const { service, authVerifier } = options;
+  const { service, authVerifier, defaultAppId } = options;
   const app = new Hono();
 
   async function requireAdmin(req: Request): Promise<void> {
@@ -832,7 +1224,7 @@ export function createConsoleApp(options: {
     }
   }
 
-  app.get("/console", (c) => c.html(renderConsoleHtml()));
+  app.get("/console", (c) => c.html(renderConsoleHtml(defaultAppId)));
 
   app.get("/admin/profiles", async (c) => {
     try {
@@ -868,6 +1260,32 @@ export function createConsoleApp(options: {
     }
   });
 
+  app.post("/admin/profiles/:id/init-schema", async (c) => {
+    try {
+      await requireAdmin(c.req.raw);
+      if (!service.initSchema) {
+        return c.json(
+          { error: "Schema initialization is not enabled on this Console instance; run `nicepro db init`" },
+          501,
+        );
+      }
+      const res = await service.initSchema(c.req.param("id"));
+      return c.json(res, 200);
+    } catch (err) {
+      const status =
+        err instanceof NiceProError
+          ? err.code === "UNAUTHORIZED"
+            ? 401
+            : err.code === "NOT_FOUND"
+              ? 404
+              : err.code === "VALIDATION_ERROR" || err.code === "UNSUPPORTED_CAPABILITY"
+                ? 400
+                : 503
+          : 500;
+      return c.json({ error: redactString(err instanceof Error ? err.message : "Error") }, status);
+    }
+  });
+
   app.post("/admin/profiles/:id/activate", async (c) => {
     try {
       await requireAdmin(c.req.raw);
@@ -881,9 +1299,23 @@ export function createConsoleApp(options: {
             ? 401
             : err.code === "CONFLICT"
               ? 409
-              : 404
+              : err.code === "TIMEOUT" || err.code === "UNAVAILABLE"
+                ? 503
+                : err.code === "VALIDATION_ERROR" || err.code === "UNSUPPORTED_CAPABILITY"
+                  ? 400
+                  : 404
           : 500;
-      return c.json({ error: err instanceof Error ? err.message : "Error" }, status);
+      return c.json({ error: redactString(err instanceof Error ? err.message : "Error") }, status);
+    }
+  });
+
+  app.get("/admin/audit", async (c) => {
+    try {
+      await requireAdmin(c.req.raw);
+      const entries = service.getAuditLog ? await service.getAuditLog() : [];
+      return c.json({ entries: redactValue(entries) }, 200);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : "Unauthorized" }, 401);
     }
   });
 

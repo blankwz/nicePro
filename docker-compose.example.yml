@@ -1,0 +1,35 @@
+services:
+  nicepro:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "18888:18888"
+    environment:
+      # Required in production mode (referenced by adminTokenRef: "env:NICEPRO_ADMIN_TOKEN")
+      NICEPRO_ADMIN_TOKEN: "${NICEPRO_ADMIN_TOKEN:?Set NICEPRO_ADMIN_TOKEN in your environment}"
+      # Optional PostgreSQL DSN when switching to PG profile (referenced by secretRefs.connectionString)
+      NICEPRO_PG_DSN: "${NICEPRO_PG_DSN:-}"
+    volumes:
+      - ./data:/data
+    # Place your nicepro.deploy.json inside ./data/nicepro.deploy.json before starting.
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${PG_USER:-nicepro}"
+      POSTGRES_PASSWORD: "${PG_PASSWORD:?Set PG_PASSWORD when using the postgres profile}"
+      POSTGRES_DB: "${PG_DB:-nicepro}"
+    volumes:
+      - nicepro_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-nicepro} -d ${PG_DB:-nicepro}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  nicepro_pg_data:

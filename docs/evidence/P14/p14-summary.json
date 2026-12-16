@@ -1,0 +1,53 @@
+{
+  "phase": "P14",
+  "title": "Real Dogfooding (Prompts Vault) & HamsterNest Cutover Rehearsal",
+  "updatedAt": "2026-12-16",
+  "status": "LOCAL_DONE_REMOTE_NOT_RUN",
+  "part1_promptsVault": {
+    "status": "LOCAL_DRILL_PASSED_WAITING_USER_NAS_DEPLOY",
+    "deliverables": [
+      "deploy/prompts/nicepro.deploy.json",
+      "deploy/prompts/start-windows.ps1",
+      "deploy/prompts/docker-compose.yml",
+      "deploy/prompts/README.md",
+      "tests/e2e/p14-prompts-dogfood-drill.test.ts"
+    ],
+    "localDrillResult": "PASS (serve -> Console activate -> write sample prompt & render -> automatic scheduled backup -> CLI verify -> CLI import --init-schema to fresh isolated SQLite -> canonicalDigest identical)"
+  },
+  "part2_hamsternestRehearsal": {
+    "status": "PASS",
+    "authorizedByUser": true,
+    "backupPathProvided": "G:\\AICODE\\202611_fav\\data-backup",
+    "sourceIntegrity": {
+      "sourceFilesChecked": 33,
+      "rehearsalBeforeAfterDriftCount": 0,
+      "vs20261201SnapshotMatch": 22,
+      "vs20261201SnapshotUserCommitsDrift": 11,
+      "latestFavCommitDate": "2026-12-12",
+      "backupDbHashUnchanged": true
+    },
+    "migration": {
+      "entityCounts": { "items": 70, "inbox": 108, "tasks": 30, "annotations": 2, "clipboard": 0 },
+      "skippedOrphanAnnotations": 0,
+      "pgDigestMatch": true,
+      "sqldDigestMatch": true
+    },
+    "readParity": {
+      "itemsMatch": "70/70 (onlyInFav=0, onlyInNp=0)",
+      "inboxMatch": "108/108",
+      "tasksMatch": "30/30",
+      "detailSample50": "50/50 exact match across 10 core fields (0 mismatches)",
+      "attachmentsSha256": "50/50 matched (out of 112 disk files, 0 failed)",
+      "defectDiffs": 0,
+      "expectedDiffs": 3
+    },
+    "deliverables": [
+      "docs/evidence/P14/parity-report.md",
+      "docs/cutover-runbook-hamsternest.md",
+      "docs/evidence/P14/issues.md"
+    ]
+  },
+  "notRun": [
+    "User NAS deployment of Prompts Vault (requires user operation on NAS)"
+  ]
+}

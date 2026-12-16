@@ -1,0 +1,25 @@
+{
+  "phase": "P13",
+  "title": "Developer Experience, TS-First Alignment, Scaffolder, Pure-Web Client & Publish Prep",
+  "updatedAt": "2026-12-16",
+  "status": "LOCAL_DONE_REMOTE_NOT_RUN",
+  "decisions": {
+    "sourceOfTruth": "TypeScript application packs (applications/* exporting appManifest) are the single runtime source of truth; *.plan.yaml are design drafts & Schema audit inputs only.",
+    "clientApproach": "Shipped both generic pure-Web @nicepro/client (fetch-only, types:[], ETag/If-Match, Idempotency-Key, NiceProClientError) AND `nicepro gen client --app <id> --out <file>` route wrapper codegen."
+  },
+  "deliverables": [
+    "docs/05-migration-and-decisions.md (6.1), README.md, docs/01-framework-plan.md, docs/02-contracts-and-configuration.md: TS-first decision & doc alignment",
+    "apps/cli/src/init.ts & index.ts: `nicepro init <appId> [--dir ...]` & `nicepro gen client --app <id> --out <file>`",
+    "packages/client/{package.json,tsconfig.json,src/index.ts}: pure-Web @nicepro/client (0 Node deps)",
+    "LICENSE, scripts/prepare-release.mjs, packages/*/package.json: MIT license, files, exports, publishConfig (restricted), dry-run check (16/16 ok; never publishes)",
+    "tests/e2e/p13-dx-and-client.test.ts: init demo-notes -> tsc -> vitest (SQLite + Docker PG 16) -> cleanup, gen client, @nicepro/client CRUD/401/409/If-Match"
+  ],
+  "commands": [
+    { "command": "docker compose -f docker-compose.test.yml up -d --wait && pnpm test (NICEPRO_PG_DSN + NICEPRO_LIBSQL_URL)", "exitCode": 0, "summary": "81 passed | 2 skipped (83 tests); P13 3/3 passed including generated demo-notes on SQLite & Docker PG 16" },
+    { "command": "pnpm probe:workers", "exitCode": 0, "summary": "0 violations" },
+    { "command": "node scripts/prepare-release.mjs", "exitCode": 0, "summary": "16/16 reusable packages publish metadata valid (dry-run only)" }
+  ],
+  "notRun": [
+    "Registry publishing to GitHub Packages/npm (requires user credentials & explicit authorization)"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "phase": "P10",
+  "title": "Profile to Real Connection, Console Real Diagnose & KernelHost Hot Switch",
+  "updatedAt": "2026-12-16",
+  "status": "DONE",
+  "deliverables": [
+    "packages/provider-factory (@nicepro/provider-factory): createSqlProviderFromProfile, createHttpConnectorFromProfile, diagnoseProfileWithFactory, assertSafeConnectionParams, assertValidSecretRefs",
+    "packages/config/schemas/profiles.schema.json: managedProfile definition with nonSecretConnectionParams and namedSecretRefs",
+    "packages/runtime-node/src/kernel-host.ts & index.ts: KernelHost (dynamic per-request current(), maintenance drain, atomic swap, rollback on failure) and createKernelHttpApp host support",
+    "apps/console/src/index.ts: ManagedProfile connection & secretRefs support, real diagnose timeout, activateFn/onMaintenanceChange/getRuntimeStatus hooks, redacted audit log (/admin/audit), UI real runtime display",
+    "scripts/dev-hamsternest.mjs & scripts/dev-prompts.mjs: migrated from hardcoded SqliteProvider to provider-factory + KernelHost",
+    "tests/integration/p10-profile-runtime.test.ts: factory unit tests, rollback & concurrency tests, real Docker PG 16 live hot-switch & switch-back test"
+  ],
+  "commands": [
+    { "command": "pnpm build", "exitCode": 0, "summary": "21/21 workspace packages compiled" },
+    { "command": "pnpm typecheck", "exitCode": 0, "summary": "21/21 workspace packages strict TS clean" },
+    { "command": "docker compose -f docker-compose.test.yml up -d --wait && pnpm test (NICEPRO_PG_DSN + NICEPRO_LIBSQL_URL)", "exitCode": 0, "summary": "17 passed | 1 skipped (18 files); 81 passed | 2 skipped (83 tests); P10 4/4 passed including Docker PG 16 live hot-switch" },
+    { "command": "pnpm probe:workers", "exitCode": 0, "summary": "0 violations across runtime-workers, deploy-workers-template, client-pure-web" }
+  ],
+  "notRun": []
+}

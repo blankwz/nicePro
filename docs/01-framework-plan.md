@@ -79,7 +79,7 @@ Connector 默认不具备数据库事务、任意查询、后台快照和完整�
 
 ## 6 技术建议与决策
 
-建议 TypeScript + ESM + pnpm workspace。配置采用 YAML，经 JSON Schema 验证；最终编译为不可变的运行计划。内核优先使用 Web 标准 Request/Response、URL、Streams 和 Web Crypto，Node 特有模块放在 Node Provider/Runtime 内。
+建议 TypeScript + ESM + pnpm workspace。应用模型、路由、查询与插件以 TypeScript 应用包（`appManifest`）为唯一运行期事实来源；`*.plan.yaml` 用于设计草案与 JSON Schema 审计；部署运行配置（`nicepro.deploy.json`）与连接档案经 JSON Schema 校验。内核优先使用 Web 标准 Request/Response、URL、Streams 和 Web Crypto，Node 特有模块放在 Node Provider/Runtime 内。
 
 HTTP 层可用 Hono，因其适用于 Node 和 Workers，且仓鼠窝云端已使用；框架端口不能依赖 Hono Context。包内仍应能脱离 HTTP 测试。
 

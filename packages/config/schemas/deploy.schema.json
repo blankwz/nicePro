@@ -1,0 +1,50 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nicepro.local/schemas/v1alpha1/deploy.schema.json",
+  "title": "NicePro DeploymentConfig",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["app", "stateFile", "listen"],
+  "definitions": {
+    "secretRef": {
+      "type": "string",
+      "pattern": "^(env|binding|secret):[A-Za-z_][A-Za-z0-9_.-]{0,127}$"
+    }
+  },
+  "properties": {
+    "kind": { "const": "DeploymentConfig" },
+    "app": { "type": "string", "minLength": 1 },
+    "mode": { "enum": ["production", "development"] },
+    "stateFile": { "type": "string", "minLength": 1 },
+    "listen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "port"],
+      "properties": {
+        "host": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 0, "maximum": 65535 }
+      }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["filesystem", "none"] },
+        "rootDir": { "type": "string", "minLength": 1 }
+      }
+    },
+    "adminTokenRef": { "$ref": "#/definitions/secretRef" },
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outDir"],
+      "properties": {
+        "cron": { "type": "string", "minLength": 5 },
+        "intervalMs": { "type": "integer", "minimum": 50 },
+        "outDir": { "type": "string", "minLength": 1 },
+        "keep": { "type": "integer", "minimum": 1, "maximum": 365 }
+      }
+    }
+  }
+}

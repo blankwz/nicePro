@@ -292,9 +292,21 @@ async function runHamsterClientReplay(
     expect(readerBody.cached).toBe(true);
     expect(readerBody.reader.content).toBe("# Reader MD");
 
-    // 8c. Discovery, RSS XML, Clipboard, Tasks clear-done, Inbox file/to-task, Trash zones
+    // 8c. Discovery, Cross-zone Search, RSS XML, Clipboard, Tasks clear-done, Inbox file/to-task, Trash zones
     const searchRes = await fetch(`${server.url}/api/search?q=Hamster`, { headers: wHeaders });
     expect(searchRes.status).toBe(200);
+    const searchJson = (await searchRes.json()) as {
+      items: unknown[];
+      inbox: unknown[];
+      tasks: unknown[];
+      total: number;
+    };
+    expect(Array.isArray(searchJson.items)).toBe(true);
+    expect(Array.isArray(searchJson.inbox)).toBe(true);
+    expect(Array.isArray(searchJson.tasks)).toBe(true);
+    expect(searchJson.total).toBe(searchJson.items.length + searchJson.inbox.length + searchJson.tasks.length);
+    const zoneTaskSearch = await fetch(`${server.url}/api/search?q=Hamster&zone=tasks`, { headers: wHeaders });
+    expect(zoneTaskSearch.status).toBe(200);
     expect((await fetch(`${server.url}/api/random`, { headers: wHeaders })).status).toBe(200);
     expect((await fetch(`${server.url}/api/graph`, { headers: wHeaders })).status).toBe(200);
     expect((await fetch(`${server.url}/api/link-suggest?q=Hamster`, { headers: wHeaders })).status).toBe(200);

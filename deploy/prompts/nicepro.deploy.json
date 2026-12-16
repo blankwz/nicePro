@@ -1,0 +1,20 @@
+{
+  "kind": "DeploymentConfig",
+  "app": "prompts-vault",
+  "mode": "production",
+  "stateFile": "./data/console-state.json",
+  "listen": {
+    "host": "127.0.0.1",
+    "port": 18889
+  },
+  "files": {
+    "kind": "filesystem",
+    "rootDir": "./data/files"
+  },
+  "adminTokenRef": "env:NICEPRO_ADMIN_TOKEN",
+  "backup": {
+    "cron": "0 3 * * *",
+    "outDir": "./data/backups",
+    "keep": 7
+  }
+}

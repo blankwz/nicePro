@@ -1,0 +1,15 @@
+services:
+  nicepro-prompts:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: nicepro-prompts
+    restart: unless-stopped
+    ports:
+      - "18889:18888"
+    environment:
+      NICEPRO_ADMIN_TOKEN: "${NICEPRO_ADMIN_TOKEN:?Set NICEPRO_ADMIN_TOKEN before starting}"
+      NICEPRO_PG_DSN: "${NICEPRO_PG_DSN:-}"
+    volumes:
+      - ./data:/data
+    # 首次启动前将 nicepro.deploy.json 放入 ./data/nicepro.deploy.json（listen.host 设为 0.0.0.0，listen.port 设为 18888，stateFile 设为 /data/console-state.json）

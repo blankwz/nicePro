@@ -385,3 +385,13 @@ export function createHamsterNestHttpConnector(options: {
     },
   });
 }
+
+export const appManifest = {
+  appId: "hamsternest" as const,
+  schemaVersion: 1,
+  entities: HAMSTERNEST_ENTITIES,
+  entityOrder: ["items", "inbox", "tasks", "annotations", "clipboard", "webhooks"] as readonly string[],
+  routes: HAMSTERNEST_ROUTES,
+  initializeSchema: initializeHamsterNestSchema,
+  createKernel: createHamsterNestKernel,
+};

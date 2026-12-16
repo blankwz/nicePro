@@ -1,27 +1,35 @@
 {
-  "name": "@nicepro/provider-sqlite",
-  "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    },
-    "./local-d1-sim": {
-      "types": "./dist/local-d1-sim.d.ts",
-      "default": "./dist/local-d1-sim.js"
-    }
-  },
-  "scripts": {
-    "typecheck": "tsc --noEmit",
-    "build": "tsc -p tsconfig.json"
-  },
-  "dependencies": {
-    "@nicepro/core": "workspace:*",
-    "better-sqlite3": "^11.8.1"
-  },
-  "devDependencies": {
-    "@types/better-sqlite3": "^7.6.12"
-  }
+    "name":  "@nicepro/provider-sqlite",
+    "version":  "0.1.0",
+    "private":  true,
+    "type":  "module",
+    "exports":  {
+                    ".":  {
+                              "types":  "./dist/index.d.ts",
+                              "default":  "./dist/index.js"
+                          },
+                    "./local-d1-sim":  {
+                                           "types":  "./dist/local-d1-sim.d.ts",
+                                           "default":  "./dist/local-d1-sim.js"
+                                       }
+                },
+    "scripts":  {
+                    "typecheck":  "tsc --noEmit",
+                    "build":  "tsc -p tsconfig.json"
+                },
+    "dependencies":  {
+                         "@nicepro/core":  "workspace:*",
+                         "better-sqlite3":  "^11.8.1"
+                     },
+    "devDependencies":  {
+                            "@types/better-sqlite3":  "^7.6.12"
+                        },
+    "license":  "MIT",
+    "files":  [
+                  "dist",
+                  "README.md"
+              ],
+    "publishConfig":  {
+                          "access":  "restricted"
+                      }
 }

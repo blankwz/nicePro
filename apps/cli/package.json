@@ -17,9 +17,17 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@nicepro/app-hamsternest": "workspace:*",
+    "@nicepro/app-inventory": "workspace:*",
+    "@nicepro/app-prompts": "workspace:*",
     "@nicepro/config": "workspace:*",
+    "@nicepro/console": "workspace:*",
     "@nicepro/core": "workspace:*",
     "@nicepro/migration": "workspace:*",
-    "@nicepro/query": "workspace:*"
+    "@nicepro/provider-factory": "workspace:*",
+    "@nicepro/query": "workspace:*",
+    "@nicepro/runtime-node": "workspace:*",
+    "@nicepro/storage-filesystem": "workspace:*",
+    "hono": "^4.7.4"
   }
 }

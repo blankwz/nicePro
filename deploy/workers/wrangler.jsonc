@@ -1,0 +1,25 @@
+{
+  // Cloudflare Workers deployment template for nicePro
+  // Replace all placeholder IDs before deploying; NEVER commit real database IDs or tokens.
+  "name": "nicepro-app-worker-template",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "d1_databases": [
+    {
+      "binding": "NICEPRO_DB",
+      "database_name": "nicepro-app-db-placeholder",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "NICEPRO_FILES",
+      "bucket_name": "nicepro-app-files-placeholder"
+    }
+  ],
+  "vars": {
+    "NICEPRO_DATASET_ID": "workers-d1-main",
+    "NICEPRO_PROFILE_ID": "workers-d1"
+  }
+  // Set secret via: wrangler secret put NICEPRO_ADMIN_TOKEN
+}

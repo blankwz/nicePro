@@ -69,6 +69,14 @@ P0 已完成探针与依赖锁定（详细版本与许可证见 `docs/evidence/P
 - **配置 JSON Schema 与草案审计**：交付 4 份真实 JSON Schema（`ApplicationDefinition`、`DeploymentProfiles`、`ConnectorDefinition`、`QueryPack`），区分 `draft` 与 `runtime` 校验模式；所有 5 份 `examples/**/*.plan.yaml` 在 `draft` 模式通过 Schema 校验，在 `runtime` 模式被明确拒绝并逐项列出占位与未展开模型（`docs/evidence/P0/draft-audit-report.json`）。
 - **后续阶段仍需实测的项**：D1 REST 批次真实语义（P3 实测确认前保持 `unverified` 并拒绝隐式当作 `supported`）；最低全文搜索语义与管理凭据加密存储方案（P5/P7 落地并补充决策）。
 
+### 6.1 P13 口径决策：TypeScript 应用包为唯一运行期事实来源（2026-12-16）
+
+- **决策**：采用 **TypeScript 应用包（`applications/<app>` 导出 `appManifest`）作为唯一运行期事实来源**；`examples/**/*.plan.yaml` 明确降级为“设计草案与 Schema 审计输入”，不建设独立的 YAML → Kernel 动态编译器。部署运行配置继续使用经 JSON Schema 校验的 `nicepro.deploy.json` 与 `console-state.json`。
+- **理由**：
+  1. 三个已落地应用包（`hamsternest`、`inventory`、`prompts`）均通过 TS 严格类型定义双方言 DDL、实体、路由、通用模板与领域插件，编译期即可约束 Pure Web 边界（`"types": []`）与类型安全。
+  2. 维护第二套 YAML → Kernel 解释器会引入双口径漂移、弱类型表达式注入风险与重复测试维护成本，违背“收敛核心抽象”的初衷。
+  3. 通过 `nicepro init <appId>` 脚手架与 `@nicepro/client` / `nicepro gen client` 即可在 30 分钟内完成新应用搭建与强类型接入。
+
 ## 7 官方参考资料
 
 查询日期：2026-12-01。版本性信息由 P0 再次核验，以下链接支撑接口差异与部署边界，不代表 nicePro 已完成相应功能。

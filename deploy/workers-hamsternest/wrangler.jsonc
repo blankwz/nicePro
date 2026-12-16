@@ -1,0 +1,26 @@
+{
+  // Independent Cloudflare Workers deployment template for nicePro HamsterNest.
+  // IMPORTANT: Always create BRAND-NEW D1 & R2 resources for nicePro; NEVER point this
+  // template at your existing production hamster-nest-db or hamster-nest-files bucket.
+  "name": "nicepro-hamsternest-worker-template",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "d1_databases": [
+    {
+      "binding": "NICEPRO_DB",
+      "database_name": "nicepro-hamsternest-db-placeholder",
+      "database_id": "REPLACE_WITH_YOUR_NEW_D1_DATABASE_ID"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "NICEPRO_FILES",
+      "bucket_name": "nicepro-hamsternest-files-placeholder"
+    }
+  ],
+  "vars": {
+    "NICEPRO_DATASET_ID": "hamsternest-d1-main",
+    "NICEPRO_PROFILE_ID": "workers-hamsternest"
+  }
+  // Set admin token via: wrangler secret put NICEPRO_ADMIN_TOKEN
+}

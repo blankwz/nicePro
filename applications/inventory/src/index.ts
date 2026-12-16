@@ -410,3 +410,13 @@ export function createInventoryKernel(options: {
     },
   });
 }
+
+export const appManifest = {
+  appId: "inventory-demo" as const,
+  schemaVersion: 1,
+  entities: INVENTORY_ENTITIES,
+  entityOrder: ["products", "warehouses", "stock"] as readonly string[],
+  routes: INVENTORY_ROUTES,
+  initializeSchema: initializeInventorySchema,
+  createKernel: createInventoryKernel,
+};
