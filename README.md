@@ -18,7 +18,7 @@
 4. **独立 HTTP Connector**：过渡期可直连已有老系统 HTTP API，不冒充 SQL 数据库。
 5. **两种交付形态**：
    - **独立运行**：`pnpm nicepro serve --config nicepro.deploy.json`（裸 Node / NAS Docker / Cloudflare Workers）+ 内置定时备份与 `/health` `/ready` `/metrics`；
-   - **零依赖 SDK 嵌入**：可打包为纯 Web/Workers 自包含单文件（如 `pnpm pack:hamsternest-sdk`），直接放进外部项目的 `vendor/` 目录调用，**运行期彻底不依赖本仓库**（已在真实线上项目仓鼠窝 `fav.blank8.win` 生产验证）。
+   - **零依赖 SDK 嵌入**：可打包为纯 Web/Workers 自包含单文件（如 `pnpm pack:hamsternest-sdk`），直接放进外部项目的 `vendor/` 目录调用，**运行期彻底不依赖本仓库**（已在真实线上仓鼠窝项目生产验证）。
 
 ## AI Agent 快速上手
 
