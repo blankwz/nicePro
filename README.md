@@ -61,7 +61,10 @@ pnpm nicepro backup --state ./data/console-state.json --profile sqlite-local --o
 pnpm nicepro gen client --app prompts-vault --out ./client.ts
 ```
 
-> 给 AI Agent 协作使用：本仓库已内置工程技能 [nicepro-framework](.agents/skills/nicepro-framework/SKILL.md) 与约束说明 [AGENTS.md](AGENTS.md)，Agent 读取后即可按统一规范生成应用包、接线四库、执行迁移和验证边界。
+> 给 AI Agent 协作使用：本仓库已内置两份 Agent Skill 与约束说明，可直接供 AI 读取或通过 `npx skills add blankwz/nicePro` 安装：
+> - **[use-nicepro](.agents/skills/use-nicepro/SKILL.md)**（面向使用者/外部项目）：教 AI 如何选型（独立应用 / 零依赖单文件 SDK 嵌入 / HTTP Connector）、快速建包、跨库迁移与零丢失线上切管；
+> - **[nicepro-framework](.agents/skills/nicepro-framework/SKILL.md)**（面向框架维护与深度开发）：21 个包架构映射、四库实测与开发规范；
+> - **[AGENTS.md](AGENTS.md)**：架构与安全硬约束。
 
 ## 架构定位与边界
 
