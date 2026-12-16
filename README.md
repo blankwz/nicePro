@@ -1,10 +1,49 @@
-# nicePro 通用数据接入框架设计
+# nicePro — 面向 AI Agent 的通用数据存储与接入框架
 
-实时进展与各阶段验收状态以 [实施状态](docs/status/IMPLEMENTATION_STATUS.md) 为准。初始交付基线（2026-12-01）包含完整设计、实施计划、配置草案和 AI 实施提示词，未修改仓鼠窝生产服务或数据。
+> **一句话定位**：让 **AI Agent**（以及个人/小团队开发者）构建新软件时，**只管写业务与交互，不再反复造数据库、鉴权、迁移、备份和多端存储的轮子**。同一套应用包可零改造运行在 **SQLite、PostgreSQL、远程 libSQL (`sqld`/Turso)、Cloudflare D1** 四种数据库上，并支持打包为**零外部依赖的单文件 SDK** 直接嵌入已有项目。
 
-## 结论
+实时进展与各阶段验收状态以 [实施状态](docs/status/IMPLEMENTATION_STATUS.md) 为准。
 
-方案可实施。nicePro 定位为面向 CRUD、数据管理、内容管理及类似应用的可配置数据接入框架：应用提供实体、接口映射、查询和少量业务插件，框架复用数据库连接、接口访问、校验、鉴权策略、分页、并发控制、附件、事件、迁移与观测能力。
+## 为什么做给 AI Agent 用？
+
+当 AI Agent 帮你从零写一个工具软件（收藏夹、Prompt 库、库存台账、笔记、审批流等）时，最容易出事故、也最浪费上下文的往往不是业务逻辑，而是重复手写：
+- 换一个数据库（本机 SQLite → NAS PostgreSQL → Cloudflare D1）就要重写 SQL 方言、事务和驱动适配；
+- 缺少统一的数据契约、并发防覆盖（`ETag`/`If-Match`）、软删除、稳定游标分页与附件 SHA-256 校验；
+- 密钥明文写进配置或日志、缺少跨库无损搬家和定时备份恢复能力。
+
+**nicePro 把这些脏活累活收敛成一个标准化、可机检的数据底座**：
+1. **一套四库通用契约**：AI 只需按 `appManifest` 声明实体、路由、双方言建表 DDL 与少量业务插件，自动获得统一的 HTTP API、鉴权策略、CAS 乐观锁、游标分页、附件存储（本地 FS / Cloudflare R2）与 Outbox 事件队列。
+2. **显式能力声明，拒绝静默踩坑**：每种后端如实声明支持的能力（如 D1 不支持长交互事务会明确拒绝，绝不伪造），编译期和运行期探针保证 Node 原生模块（`better-sqlite3`/`pg`/`node:fs`）绝不混入 Workers 边缘产物。
+3. **跨库无损搬家与热切换**：内置版本化迁移包（`manifest.json` + 规范化 NDJSON + `canonicalDigest` 指纹校验 + 断点续传）与可视化运维台 `/console`，支持在 SQLite / PG / libSQL / D1 之间安全迁移与在线热切换。
+4. **独立 HTTP Connector**：过渡期可直连已有老系统 HTTP API，不冒充 SQL 数据库。
+5. **两种交付形态**：
+   - **独立运行**：`pnpm nicepro serve --config nicepro.deploy.json`（裸 Node / NAS Docker / Cloudflare Workers）+ 内置定时备份与 `/health` `/ready` `/metrics`；
+   - **零依赖 SDK 嵌入**：可打包为纯 Web/Workers 自包含单文件（如 `pnpm pack:hamsternest-sdk`），直接放进外部项目的 `vendor/` 目录调用，**运行期彻底不依赖本仓库**（已在真实线上项目仓鼠窝 `fav.blank8.win` 生产验证）。
+
+## AI Agent 快速上手
+
+```bash
+# 1. 一键生成新应用包（自带双方言 Schema、CRUD 路由、契约测试与 Pure Web tsconfig）
+pnpm nicepro init my-app
+
+# 2. 构建、类型检查与 Workers 边界零违规探测
+pnpm build && pnpm typecheck && pnpm probe:workers
+
+# 3. 启动生产服务（内置 /console 运维台、/ready 探活与定时备份）
+pnpm nicepro serve --config ./nicepro.deploy.json
+
+# 4. 独立 CLI 运维：建表 / 体检 / 跨库迁移 / 自动留存备份 / 生成类型化前端客户端
+pnpm nicepro db init --state ./data/console-state.json --profile sqlite-local
+pnpm nicepro doctor --state ./data/console-state.json --profile sqlite-local
+pnpm nicepro backup --state ./data/console-state.json --profile sqlite-local --out ./data/backups --keep 7
+pnpm nicepro gen client --app prompts-vault --out ./client.ts
+```
+
+> 给 AI Agent 协作使用：本仓库已内置工程技能 [nicepro-framework](.agents/skills/nicepro-framework/SKILL.md) 与约束说明 [AGENTS.md](AGENTS.md)，Agent 读取后即可按统一规范生成应用包、接线四库、执行迁移和验证边界。
+
+## 架构定位与边界
+
+方案已全面落地并经真实四引擎与线上生产验证。nicePro 定位为面向 CRUD、数据管理、内容管理及类似应用的可配置数据接入框架：应用提供实体、接口映射、查询和少量业务插件，框架复用数据库连接、接口访问、校验、鉴权策略、分页、并发控制、附件、事件、迁移与观测能力。
 
 首版必须支持 **D1、SQLite、PostgreSQL、libSQL 四种数据库**，不再将其中任何一种列为“以后再做”。还要有独立的 HTTP API Connector，供应用连接已有服务。API Connector 与 SQL Provider 是两类接入方式，不是第五种数据库。
 
