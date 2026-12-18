@@ -957,6 +957,60 @@ export function registerStudioRoutes(app: Hono): void {
     return c.json({ ok: true, saved_queries: next });
   });
 
+  /* ---- 表中文名 / 用途 / 列备注原地保存（持久化到 project.schema_docs.tables） ---- */
+  app.post("/api/projects/:id/studio/table-doc", async (c) => {
+    const projectId = c.req.param("id");
+    const list = loadProjects();
+    const idx = list.findIndex((p) => p.id === projectId);
+    if (idx < 0) return c.json({ ok: false, error: "项目不存在" }, 404);
+    const body = await c.req
+      .json<{
+        table?: string;
+        label?: string;
+        description?: string;
+        column_notes?: Record<string, string>;
+      }>()
+      .catch(() => ({} as Record<string, undefined>));
+    const table = String(body.table || "").trim();
+    if (!table) return c.json({ ok: false, error: "缺少表名 table" }, 400);
+
+    const prevDocs = list[idx].schema_docs || {};
+    const prevTables = prevDocs.tables || {};
+    const prev = prevTables[table];
+
+    const cleanedCols: Record<string, string> = {};
+    if (body.column_notes && typeof body.column_notes === "object") {
+      for (const [k, v] of Object.entries(body.column_notes)) {
+        const note = String(v ?? "").trim().slice(0, 160);
+        if (note) cleanedCols[k] = note;
+      }
+    } else if (prev?.columns) {
+      Object.assign(cleanedCols, prev.columns);
+    }
+
+    const nextDoc: TableDoc = {
+      label: String(body.label ?? prev?.label ?? table).trim().slice(0, 80) || table,
+      description: String(body.description ?? prev?.description ?? "").trim().slice(0, 300),
+      json_columns: prev?.json_columns,
+      columns: Object.keys(cleanedCols).length ? cleanedCols : undefined,
+    };
+
+    list[idx] = {
+      ...list[idx],
+      schema_docs: {
+        ...prevDocs,
+        tables: {
+          ...prevTables,
+          [table]: nextDoc,
+        },
+      },
+      updated_at: new Date().toISOString(),
+    };
+    saveProjects(list);
+    invalidateStudioCaches(projectId);
+    return c.json({ ok: true, table, table_doc: nextDoc });
+  });
+
   /* ---- Data Studio 统一查询（支持按表浏览 / 视图 / 自定义只读 SQL / nicePro HTTP） ---- */
   app.post("/api/projects/:id/studio/query", async (c) => {
     const project = getProjectById(c.req.param("id"));

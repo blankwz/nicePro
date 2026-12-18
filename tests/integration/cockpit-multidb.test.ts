@@ -585,6 +585,39 @@ describe("apps/cockpit multi-DB visualization & studio API", () => {
     expect(delQ.status).toBe(200);
     expect(((await delQ.json()) as any).saved_queries.some((q: any) => q.label === "活跃提示词")).toBe(false);
 
+    // 8e. ER relation inference (prompt_runs.prompt_id -> prompts.id) & in-place table/column Chinese notes persistence
+    const relInspect = (await (
+      await app.request(
+        `/api/projects/prompts-vault/studio/source/${encodeURIComponent("profile:sqlite-main")}/inspect?refresh=1`,
+      )
+    ).json()) as any;
+    expect(
+      relInspect.source.relations.some(
+        (r: any) => r.from_table === "prompt_runs" && r.from_column === "prompt_id" && r.to_table === "prompts"
+      )
+    ).toBe(true);
+
+    const docRes = await app.request("/api/projects/prompts-vault/studio/table-doc", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        table: "prompts",
+        label: "核心提示词库",
+        description: "存放全站复用的提示词模板",
+        column_notes: { title: "模板标题", status: "发布状态" },
+      }),
+    });
+    expect(docRes.status).toBe(200);
+    const docAfterInspect = (await (
+      await app.request(
+        `/api/projects/prompts-vault/studio/source/${encodeURIComponent("profile:sqlite-main")}/inspect`,
+      )
+    ).json()) as any;
+    const promptsDoc = docAfterInspect.source.tables.find((t: any) => t.name === "prompts");
+    expect(promptsDoc.label).toBe("核心提示词库");
+    expect(promptsDoc.description).toBe("存放全站复用的提示词模板");
+    expect(promptsDoc.column_notes.title).toBe("模板标题");
+
     // 9. Query nicePro HTTP view with redaction
     const httpRes = await app.request("/api/projects/prompts-vault/studio/query", {
       method: "POST",

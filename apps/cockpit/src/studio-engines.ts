@@ -50,7 +50,12 @@ const tableSchemaCache = new Map<
 >();
 const sqliteTablesCache = new Map<
   string,
-  { mtimeMs: number; sizeBytes: number; rawTables: Array<{ name: string; row_count: number; pk: string; columns: StudioColumnMeta[] }> }
+  {
+    mtimeMs: number;
+    sizeBytes: number;
+    rawTables: Array<{ name: string; row_count: number; pk: string; columns: StudioColumnMeta[] }>;
+    explicitFks: StudioRelation[];
+  }
 >();
 const consoleStateCache = new Map<string, { mtimeMs: number; state: ParsedConsoleState }>();
 
@@ -185,6 +190,14 @@ export interface StudioColumnMeta {
   nullable?: boolean;
 }
 
+export interface StudioRelation {
+  from_table: string;
+  from_column: string;
+  to_table: string;
+  to_column: string;
+  source: "foreign_key" | "inferred";
+}
+
 export interface StudioTableSummary {
   name: string;
   label: string;
@@ -192,6 +205,7 @@ export interface StudioTableSummary {
   row_count: number | null;
   pk?: string;
   columns?: StudioColumnMeta[];
+  column_notes?: Record<string, string>;
   json_columns?: string[];
 }
 
@@ -216,6 +230,7 @@ export interface StudioDataSource {
   cached?: boolean;
   capabilities: EngineCapabilityBadge[];
   tables: StudioTableSummary[];
+  relations?: StudioRelation[];
   views: DataViewConfig[];
   error?: string;
   /** 仅服务端内部执行使用，返回给前端前会被剥离 */
@@ -484,16 +499,128 @@ export function readConsoleStateFile(stateFile?: string): ParsedConsoleState | n
   }
 }
 
+function parseSqliteDdlForeignKeys(tableName: string, ddl?: string | null): StudioRelation[] {
+  if (!ddl) return [];
+  const out: StudioRelation[] = [];
+  const seen = new Set<string>();
+  const add = (fromCol: string, toTable: string, toCol: string) => {
+    const k = `${tableName}.${fromCol}->${toTable}.${toCol}`.toLowerCase();
+    if (seen.has(k) || !fromCol || !toTable) return;
+    seen.add(k);
+    out.push({
+      from_table: tableName,
+      from_column: fromCol,
+      to_table: toTable,
+      to_column: toCol || "id",
+      source: "foreign_key",
+    });
+  };
+  // 1. 表级 FOREIGN KEY ("col") REFERENCES "target" ("id")
+  const tableFkRe =
+    /FOREIGN\s+KEY\s*\(\s*["`]?([A-Za-z_][A-Za-z0-9_]*)["`]?\s*\)\s*REFERENCES\s+["`]?([A-Za-z_][A-Za-z0-9_]*)["`]?\s*(?:\(\s*["`]?([A-Za-z_][A-Za-z0-9_]*)["`]?\s*\))?/gi;
+  for (const m of ddl.matchAll(tableFkRe)) {
+    add(m[1], m[2], m[3] || "id");
+  }
+  // 2. 列级 "col" TEXT REFERENCES "target"("id")
+  const bodyMatch = ddl.match(/\(([\s\S]*)\)/);
+  if (bodyMatch?.[1]) {
+    for (const seg of bodyMatch[1].split(",")) {
+      const s = seg.trim();
+      if (/^(FOREIGN|PRIMARY|UNIQUE|CHECK|CONSTRAINT)\b/i.test(s)) continue;
+      const colMatch = s.match(/^["`]?([A-Za-z_][A-Za-z0-9_]*)["`]?\s+[\s\S]*?\bREFERENCES\s+["`]?([A-Za-z_][A-Za-z0-9_]*)["`]?\s*(?:\(\s*["`]?([A-Za-z_][A-Za-z0-9_]*)["`]?\s*\))?/i);
+      if (colMatch) {
+        add(colMatch[1], colMatch[2], colMatch[3] || "id");
+      }
+    }
+  }
+  return out;
+}
+
+export function buildSchemaRelations(
+  tables: StudioTableSummary[],
+  explicitFks: StudioRelation[] = []
+): StudioRelation[] {
+  const tableByLower = new Map<string, StudioTableSummary>();
+  for (const t of tables) tableByLower.set(t.name.toLowerCase(), t);
+
+  const relations: StudioRelation[] = [];
+  const seen = new Set<string>();
+
+  for (const fk of explicitFks) {
+    const fromTbl = tableByLower.get(fk.from_table.toLowerCase())?.name || fk.from_table;
+    const toTbl = tableByLower.get(fk.to_table.toLowerCase())?.name;
+    if (!toTbl) continue;
+    const key = `${fromTbl}.${fk.from_column}->${toTbl}`.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    relations.push({
+      from_table: fromTbl,
+      from_column: fk.from_column,
+      to_table: toTbl,
+      to_column: fk.to_column || "id",
+      source: "foreign_key",
+    });
+  }
+
+  // 智能字段命名推断（如 item_id -> items.id, prompt_id -> prompts.id, warehouse_id -> warehouses.id）
+  for (const t of tables) {
+    for (const c of t.columns || []) {
+      const m = c.name.match(/^([a-zA-Z][a-zA-Z0-9_]*)_id$/i);
+      if (!m) continue;
+      const stem = m[1].toLowerCase();
+      const candidates = [
+        stem,
+        `${stem}s`,
+        `${stem}es`,
+        stem.endsWith("y") ? `${stem.slice(0, -1)}ies` : "",
+      ].filter(Boolean);
+      let target: StudioTableSummary | undefined;
+      for (const cand of candidates) {
+        const hit = tableByLower.get(cand);
+        if (hit && hit.name !== t.name) {
+          target = hit;
+          break;
+        }
+      }
+      if (!target) continue;
+      const key = `${t.name}.${c.name}->${target.name}`.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const targetPk =
+        target.columns?.find((tc) => tc.pk)?.name ||
+        target.columns?.find((tc) => tc.name.toLowerCase() === "id")?.name ||
+        target.pk ||
+        "id";
+      relations.push({
+        from_table: t.name,
+        from_column: c.name,
+        to_table: target.name,
+        to_column: targetPk,
+        source: "inferred",
+      });
+    }
+  }
+
+  return relations;
+}
+
 export function listSqliteTablesDetailed(
   dbPath: string,
   tableDocs?: ProjectProfile["schema_docs"]
 ): StudioTableSummary[] {
-  if (!dbPath) return [];
+  return listSqliteSchemaDetailed(dbPath, tableDocs).tables;
+}
+
+function listSqliteSchemaDetailed(
+  dbPath: string,
+  tableDocs?: ProjectProfile["schema_docs"]
+): { tables: StudioTableSummary[]; relations: StudioRelation[] } {
+  if (!dbPath) return { tables: [], relations: [] };
   const key = path.resolve(dbPath);
   const mtimeMs = getSqliteMtime(key);
   if (!mtimeMs) {
     sqliteTablesCache.delete(key);
-    return [];
+    return { tables: [], relations: [] };
   }
   let cached = sqliteTablesCache.get(key);
   if (!cached || cached.mtimeMs !== mtimeMs) {
@@ -503,6 +630,7 @@ export function listSqliteTablesDetailed(
         "SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name"
       )
       .all() as Array<{ name: string }>;
+    const explicitFks: StudioRelation[] = [];
     const rawTables = tables.map((t) => {
       const safe = quoteIdent(t.name);
       let rowCount = 0;
@@ -524,6 +652,22 @@ export function listSqliteTablesDetailed(
           nullable: Number(c.notnull || 0) === 0,
         }));
         pk = columns.find((c) => c.pk)?.name || columns[0]?.name || "";
+        const fks = db.prepare(`PRAGMA foreign_key_list(${safe})`).all() as Array<{
+          table?: string;
+          from?: string;
+          to?: string;
+        }>;
+        for (const fk of fks) {
+          if (fk.table && fk.from) {
+            explicitFks.push({
+              from_table: t.name,
+              from_column: String(fk.from),
+              to_table: String(fk.table),
+              to_column: String(fk.to || "id"),
+              source: "foreign_key",
+            });
+          }
+        }
       } catch {
         rowCount = -1;
       }
@@ -533,10 +677,10 @@ export function listSqliteTablesDetailed(
     try {
       sizeBytes = fs.statSync(key).size;
     } catch {}
-    cached = { mtimeMs, sizeBytes, rawTables };
+    cached = { mtimeMs, sizeBytes, rawTables, explicitFks };
     sqliteTablesCache.set(key, cached);
   }
-  return cached.rawTables.map((t) => {
+  const summaries: StudioTableSummary[] = cached.rawTables.map((t) => {
     const doc = tableDocs?.tables?.[t.name];
     return {
       name: t.name,
@@ -545,9 +689,14 @@ export function listSqliteTablesDetailed(
       row_count: t.row_count,
       pk: t.pk,
       columns: t.columns,
+      column_notes: doc?.columns,
       json_columns: doc?.json_columns,
     };
   });
+  return {
+    tables: summaries,
+    relations: buildSchemaRelations(summaries, cached.explicitFks),
+  };
 }
 
 export function queryLocalSqlite(
@@ -741,9 +890,10 @@ export function resolveProjectDataSources(project: ProjectProfile): StudioDataSo
         statusText = "点击探查表结构";
       }
 
-      const sqliteTables = sqliteExists && target.resolvedSqlitePath
-        ? listSqliteTablesDetailed(target.resolvedSqlitePath, project.schema_docs)
-        : [];
+      const sqliteSchema = sqliteExists && target.resolvedSqlitePath
+        ? listSqliteSchemaDetailed(target.resolvedSqlitePath, project.schema_docs)
+        : null;
+      const sqliteTables = sqliteSchema?.tables || [];
       const sqliteSize = sqliteExists && target.resolvedSqlitePath
         ? fs.statSync(target.resolvedSqlitePath).size
         : null;
@@ -779,6 +929,7 @@ export function resolveProjectDataSources(project: ProjectProfile): StudioDataSo
         size_bytes: sqliteSize,
         capabilities: meta.capabilities,
         tables: sqliteTables.length ? sqliteTables : declaredTables,
+        relations: sqliteSchema?.relations,
         views: [],
         _internal: {
           sqlitePath: provider === "sqlite" ? target.resolvedSqlitePath : undefined,
@@ -811,9 +962,10 @@ export function resolveProjectDataSources(project: ProjectProfile): StudioDataSo
       statusText = sqliteExists ? "本地文件就绪" : "SQLite 文件不存在";
     }
 
-    const sqliteTables = sqliteExists && target.resolvedSqlitePath
-      ? listSqliteTablesDetailed(target.resolvedSqlitePath, project.schema_docs)
-      : [];
+    const sqliteSchema = sqliteExists && target.resolvedSqlitePath
+      ? listSqliteSchemaDetailed(target.resolvedSqlitePath, project.schema_docs)
+      : null;
+    const sqliteTables = sqliteSchema?.tables || [];
     const sqliteSize = sqliteExists && target.resolvedSqlitePath
       ? fs.statSync(target.resolvedSqlitePath).size
       : null;
@@ -848,6 +1000,7 @@ export function resolveProjectDataSources(project: ProjectProfile): StudioDataSo
       size_bytes: sqliteSize,
       capabilities: meta.capabilities,
       tables: sqliteTables.length ? sqliteTables : declaredTables,
+      relations: sqliteSchema?.relations,
       views: [],
       _internal: {
         sqlitePath: cfg.provider === "sqlite" ? target.resolvedSqlitePath : undefined,
@@ -889,7 +1042,8 @@ export function resolveProjectDataSources(project: ProjectProfile): StudioDataSo
     if (!seenSqlitePaths.has(resolved.toLowerCase())) {
       const exists = fs.existsSync(resolved);
       const meta = ENGINE_META.sqlite;
-      const sqliteTables = exists ? listSqliteTablesDetailed(resolved, project.schema_docs) : [];
+      const sqliteSchema = exists ? listSqliteSchemaDetailed(resolved, project.schema_docs) : null;
+      const sqliteTables = sqliteSchema?.tables || [];
       const sizeBytes = exists ? fs.statSync(resolved).size : null;
       sources.push({
         id: "sqlite:local",
@@ -908,6 +1062,7 @@ export function resolveProjectDataSources(project: ProjectProfile): StudioDataSo
         size_bytes: sizeBytes,
         capabilities: meta.capabilities,
         tables: sqliteTables.length ? sqliteTables : declaredTables,
+        relations: sqliteSchema?.relations,
         views: [],
         _internal: {
           sqlitePath: resolved,
@@ -1046,7 +1201,7 @@ async function inspectDataSourceUncached(
           cached: false,
         };
       }
-      const tables = listSqliteTablesDetailed(dbPath, project.schema_docs);
+      const { tables, relations } = listSqliteSchemaDetailed(dbPath, project.schema_docs);
       const sizeBytes = fs.statSync(dbPath).size;
       return {
         ...stripInternalSource(source),
@@ -1056,6 +1211,7 @@ async function inspectDataSourceUncached(
         latency_ms: elapsed(),
         cached: false,
         tables,
+        relations,
       };
     }
 
@@ -1063,8 +1219,12 @@ async function inspectDataSourceUncached(
       const dbId = source._internal.d1Id;
       const tblRes = await queryD1ViaCloudflare(
         dbId,
-        "SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name"
+        "SELECT name, type, sql FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name"
       );
+      const explicitFks: StudioRelation[] = [];
+      for (const r of tblRes.rows) {
+        explicitFks.push(...parseSqliteDdlForeignKeys(String(r.name || ""), typeof r.sql === "string" ? r.sql : null));
+      }
       const tables = await mapWithConcurrency(tblRes.rows, 6, async (r): Promise<StudioTableSummary> => {
         const name = String(r.name || "");
         const doc = tableDocs[name];
@@ -1086,6 +1246,7 @@ async function inspectDataSourceUncached(
             row_count: Number(cntRes.rows[0]?.c ?? 0),
             pk: cols.find((c) => c.pk)?.name || cols[0]?.name || "",
             columns: cols,
+            column_notes: doc?.columns,
             json_columns: doc?.json_columns,
           };
         } catch {
@@ -1094,6 +1255,7 @@ async function inspectDataSourceUncached(
             label: doc?.label || name,
             description: doc?.description || `Cloudflare D1 表 ${name}`,
             row_count: -1,
+            column_notes: doc?.columns,
             json_columns: doc?.json_columns,
           };
         }
@@ -1105,6 +1267,7 @@ async function inspectDataSourceUncached(
         latency_ms: elapsed(),
         cached: false,
         tables,
+        relations: buildSchemaRelations(tables, explicitFks),
       };
     }
 
@@ -1113,8 +1276,8 @@ async function inspectDataSourceUncached(
       return await withTimeout(
         withSqlProvider(spec, async (provider, ctx) => {
           const desc = await provider.describe();
-          // 批量查询 public 下全部表、列、主键与库大小（消除 N+1 逐表探查）
-          const [tblQ, sizeQ, allColsQ, allPksQ] = await Promise.all([
+          // 批量查询 public 下全部表、列、主键、外键与库大小（消除 N+1 逐表探查）
+          const [tblQ, sizeQ, allColsQ, allPksQ, allFksQ] = await Promise.all([
             provider.execute<{ table_name: string }>(
               {
                 sql: "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type IN ('BASE TABLE', 'VIEW') ORDER BY table_name",
@@ -1158,6 +1321,22 @@ async function inspectDataSourceUncached(
               },
               ctx
             ),
+            provider
+              .execute<{
+                from_table: string;
+                from_column: string;
+                to_table: string;
+                to_column: string;
+              }>(
+                {
+                  sql: "SELECT kcu.table_name AS from_table, kcu.column_name AS from_column, ccu.table_name AS to_table, ccu.column_name AS to_column FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'",
+                  params: [],
+                  operationId: "cockpit.pg.all_fks",
+                  readOnly: true,
+                },
+                ctx
+              )
+              .catch(() => ({ rows: [] })),
           ]);
 
           const pkByTable = new Map<string, Set<string>>();
@@ -1214,9 +1393,18 @@ async function inspectDataSourceUncached(
               row_count: rowCount,
               pk: cols.find((c) => c.pk)?.name || cols[0]?.name || "",
               columns: cols,
+              column_notes: doc?.columns,
               json_columns: doc?.json_columns,
             };
           });
+
+          const explicitFks: StudioRelation[] = (allFksQ?.rows || []).map((f) => ({
+            from_table: String(f.from_table),
+            from_column: String(f.from_column),
+            to_table: String(f.to_table),
+            to_column: String(f.to_column || "id"),
+            source: "foreign_key",
+          }));
 
           return {
             ...stripInternalSource(source),
@@ -1227,6 +1415,7 @@ async function inspectDataSourceUncached(
             latency_ms: elapsed(),
             cached: false,
             tables,
+            relations: buildSchemaRelations(tables, explicitFks),
           };
         }),
         8000,
@@ -1239,15 +1428,19 @@ async function inspectDataSourceUncached(
       return await withTimeout(
         withSqlProvider(spec, async (provider, ctx) => {
           const desc = await provider.describe();
-          const tblQ = await provider.execute<{ name: string }>(
+          const tblQ = await provider.execute<{ name: string; sql?: string }>(
             {
-              sql: "SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name",
+              sql: "SELECT name, sql FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name",
               params: [],
               operationId: "cockpit.sql.tables",
               readOnly: true,
             },
             ctx
           );
+          const explicitFks: StudioRelation[] = [];
+          for (const r of tblQ.rows) {
+            explicitFks.push(...parseSqliteDdlForeignKeys(String(r.name || ""), typeof r.sql === "string" ? r.sql : null));
+          }
           const tables = await mapWithConcurrency(tblQ.rows, 6, async (row): Promise<StudioTableSummary> => {
             const name = String(row.name);
             const doc = tableDocs[name];
@@ -1285,6 +1478,7 @@ async function inspectDataSourceUncached(
                 row_count: Number(cntQ.rows[0]?.c ?? 0),
                 pk: cols.find((c) => c.pk)?.name || cols[0]?.name || "",
                 columns: cols,
+                column_notes: doc?.columns,
                 json_columns: doc?.json_columns,
               };
             } catch {
@@ -1293,6 +1487,7 @@ async function inspectDataSourceUncached(
                 label: doc?.label || name,
                 description: doc?.description || `${source.engine_label} 表 ${name}`,
                 row_count: -1,
+                column_notes: doc?.columns,
                 json_columns: doc?.json_columns,
               };
             }
@@ -1305,6 +1500,7 @@ async function inspectDataSourceUncached(
             latency_ms: elapsed(),
             cached: false,
             tables,
+            relations: buildSchemaRelations(tables, explicitFks),
           };
         }),
         8000,

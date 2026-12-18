@@ -17,6 +17,7 @@ export interface TableDoc {
   label: string;
   description: string;
   json_columns?: string[];
+  columns?: Record<string, string>;
 }
 
 export interface SavedQueryDoc {

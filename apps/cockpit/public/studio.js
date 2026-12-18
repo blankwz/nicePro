@@ -134,6 +134,9 @@ const studioState = {
   activeTabKey: "",
   compareOnlyDiff: false,
   lastCompareData: null,
+  schemaSubView: "columns", // "columns" | "er"
+  schemaEditingDoc: false,
+  erOnlyLinked: false,
   tableFilter: "",
   searchTimer: null,
   activeQueryController: null,
@@ -1157,6 +1160,207 @@ function renderUnavailableState(src) {
   });
 }
 
+function renderErDiagramHtml(src, tables, relations) {
+  const linkedSet = new Set();
+  for (const r of relations) {
+    linkedSet.add(r.from_table);
+    linkedSet.add(r.to_table);
+  }
+  const visibleTables =
+    studioState.erOnlyLinked && linkedSet.size > 0
+      ? tables.filter((t) => linkedSet.has(t.name))
+      : tables;
+
+  if (!visibleTables.length) {
+    return `<div class="empty-state"><strong>暂无可绘制的数据表</strong>请先点击左侧 ↻ 探查表结构。</div>`;
+  }
+
+  // 计算每张表的被引用次数，让核心主表（如 items / prompts / products）优先靠前排列
+  const inDegree = new Map();
+  const outDegree = new Map();
+  for (const t of visibleTables) {
+    inDegree.set(t.name, 0);
+    outDegree.set(t.name, 0);
+  }
+  for (const r of relations) {
+    inDegree.set(r.to_table, (inDegree.get(r.to_table) || 0) + 1);
+    outDegree.set(r.from_table, (outDegree.get(r.from_table) || 0) + 1);
+  }
+  const ordered = [...visibleTables].sort((a, b) => {
+    const scoreA = (inDegree.get(a.name) || 0) * 3 + (outDegree.get(a.name) || 0);
+    const scoreB = (inDegree.get(b.name) || 0) * 3 + (outDegree.get(b.name) || 0);
+    if (scoreB !== scoreA) return scoreB - scoreA;
+    return (b.row_count || 0) - (a.row_count || 0);
+  });
+
+  // 3 列清爽网格拓扑布局
+  const CARD_W = 248;
+  const HEADER_H = 44;
+  const ROW_H = 26;
+  const MAX_SHOW_COLS = 9;
+  const GAP_X = 76;
+  const GAP_Y = 34;
+  const PAD = 24;
+  const colCount = ordered.length <= 2 ? ordered.length : 3;
+  const colHeights = Array(colCount).fill(PAD);
+
+  const fkColMap = new Map(); // "table.col" -> relation
+  for (const r of relations) {
+    fkColMap.set(`${r.from_table}.${r.from_column}`, r);
+  }
+
+  const nodeLayout = new Map();
+  for (const t of ordered) {
+    // 选当前最矮列放置，保持画布均衡紧凑
+    let bestCol = 0;
+    for (let i = 1; i < colCount; i++) {
+      if (colHeights[i] < colHeights[bestCol]) bestCol = i;
+    }
+    const allCols = t.columns || [];
+    // 优先展示 PK 与外键列，再展示普通列
+    const sortedCols = [...allCols].sort((a, b) => {
+      const pa = (a.pk ? 4 : 0) + (fkColMap.has(`${t.name}.${a.name}`) ? 2 : 0);
+      const pb = (b.pk ? 4 : 0) + (fkColMap.has(`${t.name}.${b.name}`) ? 2 : 0);
+      return pb - pa;
+    });
+    const shownCols = sortedCols.slice(0, MAX_SHOW_COLS);
+    const moreCount = Math.max(0, allCols.length - shownCols.length);
+    const h = HEADER_H + Math.max(1, shownCols.length) * ROW_H + (moreCount > 0 ? 24 : 8);
+    const x = PAD + bestCol * (CARD_W + GAP_X);
+    const y = colHeights[bestCol];
+    colHeights[bestCol] = y + h + GAP_Y;
+    nodeLayout.set(t.name, { table: t, x, y, w: CARD_W, h, shownCols, moreCount });
+  }
+
+  const stageW = PAD * 2 + colCount * CARD_W + Math.max(0, colCount - 1) * GAP_X;
+  const stageH = Math.max(260, ...colHeights) + PAD;
+
+  const getRowAnchorY = (node, colName) => {
+    const idx = node.shownCols.findIndex((c) => c.name === colName);
+    if (idx < 0) return node.y + HEADER_H / 2;
+    return node.y + HEADER_H + idx * ROW_H + ROW_H / 2;
+  };
+
+  const edgeSvgs = [];
+  for (let i = 0; i < relations.length; i++) {
+    const r = relations[i];
+    const fromNode = nodeLayout.get(r.from_table);
+    const toNode = nodeLayout.get(r.to_table);
+    if (!fromNode || !toNode) continue;
+
+    const y1 = getRowAnchorY(fromNode, r.from_column);
+    const y2 = getRowAnchorY(toNode, r.to_column);
+    let x1;
+    let x2;
+    let cx1;
+    let cx2;
+
+    if (fromNode.x === toNode.x) {
+      // 同列上下连线：走右侧圆弧避免穿过卡片文字
+      x1 = fromNode.x + fromNode.w;
+      x2 = toNode.x + toNode.w;
+      const bulge = Math.min(64, 34 + Math.abs(y2 - y1) * 0.14);
+      cx1 = x1 + bulge;
+      cx2 = x2 + bulge;
+    } else if (fromNode.x < toNode.x) {
+      x1 = fromNode.x + fromNode.w;
+      x2 = toNode.x;
+      const dx = Math.max(36, (x2 - x1) * 0.5);
+      cx1 = x1 + dx;
+      cx2 = x2 - dx;
+    } else {
+      x1 = fromNode.x;
+      x2 = toNode.x + toNode.w;
+      const dx = Math.max(36, (x1 - x2) * 0.5);
+      cx1 = x1 - dx;
+      cx2 = x2 + dx;
+    }
+
+    const cls = r.source === "foreign_key" ? "er-edge fk" : "er-edge inferred";
+    edgeSvgs.push(`
+      <g class="${cls}" data-er-from="${esc(r.from_table)}" data-er-to="${esc(r.to_table)}">
+        <path d="M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}" fill="none" />
+        <circle cx="${x1}" cy="${y1}" r="3.2" class="er-dot-from" />
+        <circle cx="${x2}" cy="${y2}" r="4" class="er-dot-to" />
+      </g>`);
+  }
+
+  const cardsHtml = [...nodeLayout.values()]
+    .map((n) => {
+      const t = n.table;
+      const rowsHtml = n.shownCols.length
+        ? n.shownCols
+            .map((c) => {
+              const rel = fkColMap.get(`${t.name}.${c.name}`);
+              const tag = c.pk
+                ? `<span class="er-badge pk">PK</span>`
+                : rel
+                ? `<span class="er-badge ${rel.source === "foreign_key" ? "fk" : "inf"}" title="关联 ${esc(rel.to_table)}.${esc(rel.to_column)}">${rel.source === "foreign_key" ? "FK" : "→"}</span>`
+                : `<span class="er-badge empty"></span>`;
+              const note = t.column_notes?.[c.name];
+              return `<div class="er-col-row" title="${esc(note ? `${c.name}: ${note}` : `${c.name} (${c.type || "TEXT"})`)}">
+                <span class="er-col-left">${tag}<span class="mono er-col-name">${esc(c.name)}</span></span>
+                <span class="mono er-col-type">${esc(note || c.type || "TEXT")}</span>
+              </div>`;
+            })
+            .join("")
+        : `<div class="er-col-row muted">未读取列结构</div>`;
+
+      return `<div class="er-node${studioState.activeTable === t.name ? " active" : ""}" data-er-node="${esc(t.name)}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px">
+        <div class="er-node-head" data-engine="${esc(src.kind)}">
+          <div class="er-node-title" data-er-inspect="${esc(t.name)}" title="点击查看 ${esc(t.name)} 完整列定义与中文说明">
+            <strong class="mono">${esc(t.name)}</strong>
+            ${t.label && t.label !== t.name ? `<small>${esc(t.label)}</small>` : ""}
+          </div>
+          <div class="row-gap" style="gap:4px;flex-shrink:0">
+            <span class="er-row-cnt mono">${t.row_count != null && t.row_count >= 0 ? fmtNum(t.row_count) : "—"}</span>
+            ${src.category === "sql" ? `<button type="button" class="er-open-btn" data-er-browse="${esc(t.name)}" title="浏览表数据">↗</button>` : ""}
+          </div>
+        </div>
+        <div class="er-node-body">
+          ${rowsHtml}
+          ${n.moreCount > 0 ? `<div class="er-more muted">+ 还有 ${n.moreCount} 列（点击表名查看全部）</div>` : ""}
+        </div>
+      </div>`;
+    })
+    .join("");
+
+  const relListHtml = relations.length
+    ? `<div class="er-rel-strip">${relations
+        .map(
+          (r) => `<button type="button" class="er-rel-pill ${r.source === "foreign_key" ? "fk" : "inf"}" data-er-jump="${esc(r.from_table)}" title="点击定位 ${esc(r.from_table)}">
+            <span class="mono">${esc(r.from_table)}.${esc(r.from_column)}</span>
+            <span class="muted">→</span>
+            <span class="mono">${esc(r.to_table)}.${esc(r.to_column)}</span>
+            <em>${r.source === "foreign_key" ? "外键" : "推断"}</em>
+          </button>`
+        )
+        .join("")}</div>`
+    : `<div class="muted" style="font-size:12px;margin-top:10px">未检测到显式外键或 <code>*_id</code> 关联字段；所有数据表已平铺展示，点击表头可查看详情或编辑中文备注。</div>`;
+
+  return `
+    <section class="card er-card">
+      <div class="card-head" style="margin-bottom:10px">
+        <div class="row-gap">
+          <h3 style="margin:0">ER 表关系图</h3>
+          <span class="er-legend"><i></i>物理外键</span>
+          <span class="er-legend dashed"><i></i>*_id 智能推断</span>
+        </div>
+        <div class="row-gap">
+          ${linkedSet.size > 0 && linkedSet.size < tables.length ? `<label class="er-filter-check"><input id="chk-er-only-linked" type="checkbox" ${studioState.erOnlyLinked ? "checked" : ""} /> 仅看有关联的表 (${linkedSet.size}/${tables.length})</label>` : ""}
+          <span class="muted" style="font-size:11.5px">悬停表卡片高亮关联 · 点击表头看列定义</span>
+        </div>
+      </div>
+      <div class="er-viewport">
+        <div class="er-stage" style="width:${stageW}px;height:${stageH}px">
+          <svg class="er-svg" width="${stageW}" height="${stageH}" viewBox="0 0 ${stageW} ${stageH}" aria-hidden="true">${edgeSvgs.join("")}</svg>
+          ${cardsHtml}
+        </div>
+      </div>
+      ${relListHtml}
+    </section>`;
+}
+
 function renderSchemaView() {
   const canvas = $("#studio-canvas");
   const src = getActiveSource();
@@ -1166,13 +1370,102 @@ function renderSchemaView() {
   }
 
   const tables = src.tables || [];
+  const relations = src.relations || [];
   const activeTbl = tables.find((t) => t.name === studioState.activeTable) || tables[0];
   const sorted = [...tables].sort((a, b) => (b.row_count || 0) - (a.row_count || 0));
   const totalRows = sorted.reduce((acc, t) => acc + (typeof t.row_count === "number" && t.row_count > 0 ? t.row_count : 0), 0);
   const maxRows = Math.max(1, ...sorted.map((t) => (typeof t.row_count === "number" && t.row_count > 0 ? t.row_count : 0)));
 
-  $("#studio-active-name").textContent = activeTbl ? `${activeTbl.name} · 表结构` : `${src.label} · 表结构`;
-  $("#studio-meta").textContent = `${tables.length} 张表 · 共 ${fmtNum(totalRows)} 行`;
+  $("#studio-active-name").textContent =
+    studioState.schemaSubView === "er"
+      ? `${src.label} · ER 关系图`
+      : activeTbl
+      ? `${activeTbl.name} · 表结构`
+      : `${src.label} · 表结构`;
+  $("#studio-meta").textContent = `${tables.length} 张表 · ${relations.length} 条关联 · 共 ${fmtNum(totalRows)} 行`;
+
+  const subBarHtml = `
+    <div class="row-gap" style="justify-content:space-between;margin-bottom:14px">
+      <div class="db-seg" role="tablist" aria-label="结构视图模式">
+        <button type="button" class="db-seg-btn${studioState.schemaSubView === "columns" ? " active" : ""}" data-schema-sub="columns">表分布与列定义</button>
+        <button type="button" class="db-seg-btn${studioState.schemaSubView === "er" ? " active" : ""}" data-schema-sub="er">ER 关系图 (${relations.length})</button>
+      </div>
+      <div class="row-gap">
+        <span class="engine-chip" data-engine="${esc(src.kind)}">${esc(src.engine_label)}</span>
+        <span class="muted mono" style="font-size:11.5px">${src.size_bytes ? fmtBytes(src.size_bytes) : src.dialect}</span>
+      </div>
+    </div>`;
+
+  if (studioState.schemaSubView === "er") {
+    canvas.innerHTML = `<div class="db-padded">${subBarHtml}${renderErDiagramHtml(src, tables, relations)}</div>`;
+    canvas.querySelectorAll("[data-schema-sub]").forEach((btn) => {
+      btn.onclick = () => {
+        studioState.schemaSubView = btn.dataset.schemaSub;
+        renderSchemaView();
+      };
+    });
+    canvas.querySelector("#chk-er-only-linked")?.addEventListener("change", (e) => {
+      studioState.erOnlyLinked = e.target.checked;
+      renderSchemaView();
+    });
+
+    // 悬停高亮连通子图
+    const stage = canvas.querySelector(".er-stage");
+    if (stage) {
+      const nodes = stage.querySelectorAll(".er-node");
+      const edges = stage.querySelectorAll(".er-edge");
+      const setHighlight = (focusName) => {
+        if (!focusName) {
+          stage.classList.remove("has-focus");
+          nodes.forEach((n) => n.classList.remove("lit"));
+          edges.forEach((e) => e.classList.remove("lit"));
+          return;
+        }
+        const litTables = new Set([focusName]);
+        edges.forEach((e) => {
+          const hit = e.dataset.erFrom === focusName || e.dataset.erTo === focusName;
+          e.classList.toggle("lit", hit);
+          if (hit) {
+            litTables.add(e.dataset.erFrom);
+            litTables.add(e.dataset.erTo);
+          }
+        });
+        nodes.forEach((n) => n.classList.toggle("lit", litTables.has(n.dataset.erNode)));
+        stage.classList.add("has-focus");
+      };
+      nodes.forEach((n) => {
+        n.addEventListener("mouseenter", () => setHighlight(n.dataset.erNode));
+        n.addEventListener("mouseleave", () => setHighlight(""));
+      });
+    }
+
+    canvas.querySelectorAll("[data-er-inspect]").forEach((el) => {
+      el.onclick = () => {
+        studioState.activeTable = el.dataset.erInspect;
+        studioState.schemaSubView = "columns";
+        studioState.schemaEditingDoc = false;
+        renderTableAndViewTree();
+        renderSchemaView();
+      };
+    });
+    canvas.querySelectorAll("[data-er-browse]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        studioState.workMode = "data";
+        runTableBrowse(btn.dataset.erBrowse, 1);
+      };
+    });
+    canvas.querySelectorAll("[data-er-jump]").forEach((btn) => {
+      btn.onclick = () => {
+        const target = canvas.querySelector(`.er-node[data-er-node="${CSS.escape(btn.dataset.erJump)}"]`);
+        if (target) {
+          target.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+          target.classList.add("active");
+        }
+      };
+    });
+    return;
+  }
 
   const distHtml = sorted.length
     ? sorted
@@ -1192,21 +1485,65 @@ function renderSchemaView() {
         .join("")
     : `<div class="muted" style="padding:12px">暂无数据表</div>`;
 
+  const relByCol = new Map();
+  if (activeTbl) {
+    for (const r of relations) {
+      if (r.from_table === activeTbl.name) relByCol.set(r.from_column, r);
+    }
+  }
+
+  const isEditing = Boolean(studioState.schemaEditingDoc && activeTbl);
+  const editDocBoxHtml = isEditing
+    ? `<div class="schema-doc-editor">
+        <div class="np-form-grid">
+          <label class="np-field">
+            <span class="np-field-label">表中文名</span>
+            <input id="schema-edit-label" class="input" value="${esc(activeTbl.label || activeTbl.name)}" placeholder="如：正式馆藏库" />
+          </label>
+          <label class="np-field">
+            <span class="np-field-label">业务用途说明</span>
+            <input id="schema-edit-desc" class="input" value="${esc(activeTbl.description || "")}" placeholder="一句话说明这张表存什么数据" />
+          </label>
+        </div>
+        <div class="row-gap" style="justify-content:space-between;margin-top:10px">
+          <span class="muted" style="font-size:11.5px">下方表格的「中文说明」列也可直接填写，点击保存一次性持久化</span>
+          <div class="row-gap">
+            <button type="button" class="btn sm" id="btn-schema-cancel-doc">取消</button>
+            <button type="button" class="btn sm primary" id="btn-schema-save-doc">保存表与列说明</button>
+          </div>
+        </div>
+      </div>`
+    : "";
+
   const colsHtml = activeTbl?.columns?.length
     ? `<div class="table-wrap"><table>
-        <thead><tr><th>列名</th><th>类型</th><th>约束</th><th>特性</th></tr></thead>
+        <thead><tr><th>列名</th><th>类型</th><th>约束 / 关联</th><th>中文说明</th></tr></thead>
         <tbody>${activeTbl.columns
           .map((c) => {
             const isJson = (activeTbl.json_columns || []).includes(c.name) || /json/i.test(c.type || "");
             const isSecret = SENSITIVE_COL_RE.test(c.name);
+            const rel = relByCol.get(c.name);
             const badges = [];
+            if (c.pk) badges.push(`<span class="badge blue">PK</span>`);
+            else if (c.nullable === false) badges.push(`<span class="badge gray">NOT NULL</span>`);
+            if (rel) {
+              badges.push(
+                `<button type="button" class="badge ${rel.source === "foreign_key" ? "ok" : "blue"} schema-fk-jump" data-schema-jump="${esc(rel.to_table)}" title="点击跳转到关联表 ${esc(rel.to_table)}">${rel.source === "foreign_key" ? "FK" : "→"} ${esc(rel.to_table)}.${esc(rel.to_column)}</button>`
+              );
+            }
             if (isJson) badges.push(`<span class="badge ok">${/jsonb/i.test(c.type || "") ? "JSONB" : "JSON"}</span>`);
-            if (isSecret) badges.push(`<span class="badge warn">自动脱敏</span>`);
+            if (isSecret) badges.push(`<span class="badge warn">脱敏</span>`);
+            const note = activeTbl.column_notes?.[c.name] || "";
+            const noteCell = isEditing
+              ? `<input class="schema-col-note-input" data-col-note="${esc(c.name)}" value="${esc(note)}" placeholder="填写字段中文含义…" />`
+              : note
+              ? `<span>${esc(note)}</span>`
+              : `<span class="muted">—</span>`;
             return `<tr>
               <td class="mono"><strong>${esc(c.name)}</strong></td>
               <td class="mono">${esc(c.type || "TEXT")}</td>
-              <td>${c.pk ? `<span class="badge blue">PK</span>` : c.nullable === false ? `<span class="badge gray">NOT NULL</span>` : `<span class="muted">NULL</span>`}</td>
-              <td>${badges.length ? badges.join(" ") : `<span class="muted">—</span>`}</td>
+              <td><div class="row-gap" style="gap:4px">${badges.length ? badges.join("") : `<span class="muted">NULL</span>`}</div></td>
+              <td style="font-family:var(--sans)">${noteCell}</td>
             </tr>`;
           })
           .join("")}</tbody>
@@ -1215,36 +1552,107 @@ function renderSchemaView() {
 
   canvas.innerHTML = `
     <div class="db-padded">
+      ${subBarHtml}
       <div class="db-schema-stats">
         <div class="db-schema-stat"><span class="muted">数据表</span><strong class="mono">${tables.length}</strong></div>
         <div class="db-schema-stat"><span class="muted">总记录数</span><strong class="mono">${fmtNum(totalRows)}</strong></div>
+        <div class="db-schema-stat"><span class="muted">表关联关系</span><strong class="mono">${relations.length}</strong></div>
         <div class="db-schema-stat"><span class="muted">当前表列数</span><strong class="mono">${activeTbl?.columns?.length ?? "—"}</strong></div>
-        <div class="db-schema-stat"><span class="muted">体积 / 方言</span><strong class="mono">${src.size_bytes ? fmtBytes(src.size_bytes) : src.dialect}</strong></div>
       </div>
       <div class="studio-schema-grid">
         <section class="card">
           <div class="card-head" style="margin-bottom:12px">
             <div><h3 style="margin:0">表数据量分布</h3><p class="section-description">按行数占比排序，点击任意表切到右侧列定义</p></div>
-            <span class="engine-chip" data-engine="${esc(src.kind)}">${esc(src.engine_label)}</span>
+            <span class="muted mono" style="font-size:11px">${tables.length} 表</span>
           </div>
           <div class="studio-dist-list">${distHtml}</div>
         </section>
         <section class="card">
           <div class="card-head" style="margin-bottom:12px">
-            <div><h3 style="margin:0">列定义 · ${esc(activeTbl?.name || "—")}</h3><p class="section-description">${esc(activeTbl?.description || "物理列类型、主键与脱敏标记")}</p></div>
-            ${activeTbl && src.category === "sql" ? `<div class="row-gap"><button type="button" class="btn sm" id="btn-schema-gen-sql">生成 SQL</button><button type="button" class="btn sm primary" id="btn-schema-browse-tbl">查看数据 →</button></div>` : ""}
+            <div>
+              <h3 style="margin:0">列定义 · <span class="mono">${esc(activeTbl?.name || "—")}</span>${activeTbl?.label && activeTbl.label !== activeTbl.name ? ` <span class="badge blue" style="margin-left:6px">${esc(activeTbl.label)}</span>` : ""}</h3>
+              <p class="section-description">${esc(activeTbl?.description || "物理列类型、主键、外键关系与中文说明")}</p>
+            </div>
+            ${activeTbl ? `<div class="row-gap">
+              <button type="button" class="btn sm${isEditing ? " blue" : ""}" id="btn-schema-edit-doc">${isEditing ? "编辑中" : "✎ 编辑说明"}</button>
+              ${src.category === "sql" ? `<button type="button" class="btn sm" id="btn-schema-gen-sql">生成 SQL</button><button type="button" class="btn sm primary" id="btn-schema-browse-tbl">查看数据 →</button>` : ""}
+            </div>` : ""}
           </div>
+          ${editDocBoxHtml}
           ${colsHtml}
         </section>
       </div>
     </div>`;
 
+  canvas.querySelectorAll("[data-schema-sub]").forEach((btn) => {
+    btn.onclick = () => {
+      studioState.schemaSubView = btn.dataset.schemaSub;
+      studioState.schemaEditingDoc = false;
+      renderSchemaView();
+    };
+  });
   canvas.querySelectorAll("[data-schema-table]").forEach((btn) => {
     btn.onclick = () => {
       studioState.activeTable = btn.dataset.schemaTable;
+      studioState.schemaEditingDoc = false;
       renderTableAndViewTree();
       renderSchemaView();
     };
+  });
+  canvas.querySelectorAll("[data-schema-jump]").forEach((btn) => {
+    btn.onclick = () => {
+      studioState.activeTable = btn.dataset.schemaJump;
+      studioState.schemaEditingDoc = false;
+      renderTableAndViewTree();
+      renderSchemaView();
+    };
+  });
+  canvas.querySelector("#btn-schema-edit-doc")?.addEventListener("click", () => {
+    studioState.schemaEditingDoc = !studioState.schemaEditingDoc;
+    renderSchemaView();
+    if (studioState.schemaEditingDoc) {
+      requestAnimationFrame(() => $("#schema-edit-label")?.focus());
+    }
+  });
+  canvas.querySelector("#btn-schema-cancel-doc")?.addEventListener("click", () => {
+    studioState.schemaEditingDoc = false;
+    renderSchemaView();
+  });
+  canvas.querySelector("#btn-schema-save-doc")?.addEventListener("click", async () => {
+    if (!state.activeProject || !activeTbl) return;
+    const label = ($("#schema-edit-label")?.value || "").trim() || activeTbl.name;
+    const description = ($("#schema-edit-desc")?.value || "").trim();
+    const column_notes = {};
+    canvas.querySelectorAll("[data-col-note]").forEach((inp) => {
+      const v = inp.value.trim();
+      if (v) column_notes[inp.dataset.colNote] = v;
+    });
+    const saveBtn = $("#btn-schema-save-doc");
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/table-doc`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ table: activeTbl.name, label, description, column_notes }),
+      });
+      // 同步更新内存中当前项目所有源的该表中文说明，左侧树立刻生效
+      for (const s of studioState.sources) {
+        const hit = (s.tables || []).find((t) => t.name === activeTbl.name);
+        if (hit) {
+          hit.label = res.table_doc.label;
+          hit.description = res.table_doc.description;
+          hit.column_notes = res.table_doc.columns || undefined;
+        }
+      }
+      studioState.schemaEditingDoc = false;
+      renderTableAndViewTree();
+      renderSchemaView();
+      toast(`已保存「${activeTbl.name}」的中文说明`);
+    } catch (err) {
+      toast(`保存失败：${err.message}`);
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
   });
   canvas.querySelector("#btn-schema-browse-tbl")?.addEventListener("click", () => {
     if (activeTbl) {
@@ -2588,10 +2996,23 @@ function buildCmdKItems(query) {
     items.push({
       group: "快捷操作",
       title: "查看表分布与列结构",
-      sub: `检视 ${src.label} 的表占比与列定义`,
+      sub: `检视 ${src.label} 的表占比、列定义与中文说明`,
       badge: "Schema",
       run: () => {
         studioState.workMode = "schema";
+        studioState.schemaSubView = "columns";
+        syncToolbarControls();
+        renderSchemaView();
+      },
+    });
+    items.push({
+      group: "快捷操作",
+      title: "打开 ER 表关系图",
+      sub: `可视化查看 ${src.label} 的外键与 *_id 表关联`,
+      badge: "ER",
+      run: () => {
+        studioState.workMode = "schema";
+        studioState.schemaSubView = "er";
         syncToolbarControls();
         renderSchemaView();
       },

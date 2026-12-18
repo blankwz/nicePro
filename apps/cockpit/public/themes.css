@@ -1710,6 +1710,287 @@ html[data-theme="v3"] .db-seg-btn.active { color: #090b0e; }
   .mig-mode-grid { grid-template-columns: 1fr; }
 }
 
+/* ER Diagram & In-place Table/Column Chinese Notes */
+.schema-doc-editor {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-border);
+  background: var(--surface-2);
+}
+.schema-col-note-input {
+  width: 100%;
+  min-width: 120px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  box-sizing: border-box;
+}
+.schema-col-note-input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.schema-fk-jump {
+  border: 0;
+  cursor: pointer;
+}
+.schema-fk-jump:hover {
+  filter: brightness(1.08);
+}
+.er-card {
+  gap: 10px;
+}
+.er-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.er-legend i {
+  display: inline-block;
+  width: 22px;
+  border-top: 2px solid var(--accent);
+}
+.er-legend.dashed i {
+  border-top-style: dashed;
+  border-top-color: var(--muted);
+}
+.er-filter-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.er-viewport {
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background:
+    radial-gradient(circle, var(--border) 1px, transparent 1px) 0 0 / 18px 18px,
+    var(--bg);
+  max-height: 540px;
+}
+.er-stage {
+  position: relative;
+  min-width: 100%;
+}
+.er-svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+.er-edge path {
+  stroke-width: 1.7;
+  transition: opacity 0.15s, stroke-width 0.15s;
+}
+.er-edge.fk path {
+  stroke: var(--accent);
+  opacity: 0.72;
+}
+.er-edge.inferred path {
+  stroke: var(--muted);
+  stroke-dasharray: 5 4;
+  opacity: 0.6;
+}
+.er-edge .er-dot-from {
+  fill: var(--surface);
+  stroke: var(--accent);
+  stroke-width: 1.8;
+}
+.er-edge .er-dot-to {
+  fill: var(--accent);
+}
+.er-edge.inferred .er-dot-from {
+  stroke: var(--muted);
+}
+.er-edge.inferred .er-dot-to {
+  fill: var(--muted);
+}
+.er-stage.has-focus .er-node {
+  opacity: 0.35;
+}
+.er-stage.has-focus .er-node.lit {
+  opacity: 1;
+}
+.er-stage.has-focus .er-edge path,
+.er-stage.has-focus .er-edge circle {
+  opacity: 0.12;
+}
+.er-stage.has-focus .er-edge.lit path {
+  opacity: 1;
+  stroke-width: 2.4;
+}
+.er-stage.has-focus .er-edge.lit circle {
+  opacity: 1;
+}
+.er-node {
+  position: absolute;
+  z-index: 2;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+  transition: opacity 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+.er-node:hover,
+.er-node.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-border), 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+.er-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 44px;
+  padding: 0 10px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  border-top: 2.5px solid var(--accent);
+}
+.er-node-head[data-engine="sqlite"] { border-top-color: var(--eng-sqlite); }
+.er-node-head[data-engine="postgres"] { border-top-color: var(--eng-postgres); }
+.er-node-head[data-engine="libsql"] { border-top-color: var(--eng-libsql); }
+.er-node-head[data-engine="d1"] { border-top-color: var(--eng-d1); }
+.er-node-title {
+  min-width: 0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.er-node-title strong {
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.er-node-title:hover strong { color: var(--accent); }
+.er-node-title small {
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.er-row-cnt {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.er-open-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.er-open-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.er-node-body {
+  padding: 4px 0;
+}
+.er-col-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+.er-col-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.er-col-name {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.er-col-type {
+  font-size: 10.5px;
+  color: var(--muted);
+  max-width: 86px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.er-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font: 700 9px/1 var(--mono);
+  flex-shrink: 0;
+}
+.er-badge.pk { background: var(--accent-soft); color: var(--accent); }
+.er-badge.fk { background: var(--ok-soft); color: var(--ok); }
+.er-badge.inf { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
+.er-badge.empty { visibility: hidden; }
+.er-more {
+  height: 20px;
+  padding: 2px 10px 0;
+  font-size: 10.5px;
+}
+.er-rel-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.er-rel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+.er-rel-pill:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.er-rel-pill em {
+  font-style: normal;
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.er-rel-pill.fk em {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
 /* SQL Autocomplete, Saved Queries & EXPLAIN Plan */
 .sql-editor-wrap {
   position: relative;
