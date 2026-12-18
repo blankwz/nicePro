@@ -19,6 +19,159 @@ import type {
 
 const SENSITIVE_COL_RE = /secret|encrypted|password|passwd|token_hash|private_key|api_key|credential/i;
 
+/* ==================== PERFORMANCE: CONNECTION POOLS & TTL CACHES ==================== */
+
+const SQLITE_IDLE_MS = 60_000;
+const PROVIDER_IDLE_MS = 90_000;
+const INSPECT_TTL_MS = 30_000;
+const SCHEMA_TTL_MS = 60_000;
+
+interface PooledSqliteEntry {
+  db: DatabaseSync;
+  mtimeMs: number;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface PooledProviderEntry {
+  provider: SqlProvider;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const sqlitePool = new Map<string, PooledSqliteEntry>();
+const providerPool = new Map<string, PooledProviderEntry>();
+const inspectCache = new Map<
+  string,
+  { expires: number; sqliteMtime?: number; data: PublicStudioDataSource }
+>();
+const inFlightInspect = new Map<string, Promise<PublicStudioDataSource>>();
+const tableSchemaCache = new Map<
+  string,
+  { expires: number; sqliteMtime?: number; columns: StudioColumnMeta[]; pk: string }
+>();
+const sqliteTablesCache = new Map<
+  string,
+  { mtimeMs: number; sizeBytes: number; rawTables: Array<{ name: string; row_count: number; pk: string; columns: StudioColumnMeta[] }> }
+>();
+const consoleStateCache = new Map<string, { mtimeMs: number; state: ParsedConsoleState }>();
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (!items.length) return [];
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIdx < items.length) {
+        const idx = nextIdx++;
+        results[idx] = await fn(items[idx], idx);
+      }
+    })
+  );
+  return results;
+}
+
+function getSqliteMtime(dbPath: string): number {
+  let mtime = 0;
+  try {
+    mtime = fs.statSync(dbPath).mtimeMs;
+  } catch {
+    return 0;
+  }
+  try {
+    const walPath = `${dbPath}-wal`;
+    if (fs.existsSync(walPath)) {
+      const wm = fs.statSync(walPath).mtimeMs;
+      if (wm > mtime) mtime = wm;
+    }
+  } catch {}
+  return mtime;
+}
+
+function getPooledSqlite(dbPath: string): DatabaseSync {
+  const key = path.resolve(dbPath);
+  const mtimeMs = getSqliteMtime(key);
+  const existing = sqlitePool.get(key);
+  if (existing && existing.mtimeMs === mtimeMs) {
+    clearTimeout(existing.timer);
+    existing.timer = setTimeout(() => evictSqliteHandle(key), SQLITE_IDLE_MS);
+    existing.timer.unref?.();
+    return existing.db;
+  }
+  if (existing) evictSqliteHandle(key);
+
+  const db = new DatabaseSync(key, { readOnly: true });
+  try {
+    db.exec("PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;");
+  } catch {
+    // 部分只读环境忽略 pragma 调优
+  }
+  const timer = setTimeout(() => evictSqliteHandle(key), SQLITE_IDLE_MS);
+  timer.unref?.();
+  sqlitePool.set(key, { db, mtimeMs, timer });
+  return db;
+}
+
+function evictSqliteHandle(key: string): void {
+  const entry = sqlitePool.get(key);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  sqlitePool.delete(key);
+  try {
+    entry.db.close();
+  } catch {}
+}
+
+function providerPoolKey(spec: ProfileConnectionSpec): string {
+  return JSON.stringify({
+    id: spec.id,
+    provider: spec.provider,
+    transport: spec.transport || "",
+    datasetId: spec.datasetId,
+    connection: spec.connection || {},
+    secretRef: spec.secretRef || "",
+    secretRefs: spec.secretRefs || {},
+  });
+}
+
+function evictPooledProvider(key: string): void {
+  const entry = providerPool.get(key);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  providerPool.delete(key);
+  void entry.provider.close().catch(() => undefined);
+}
+
+export function invalidateStudioCaches(projectId?: string): void {
+  if (!projectId) {
+    inspectCache.clear();
+    tableSchemaCache.clear();
+    sqliteTablesCache.clear();
+    consoleStateCache.clear();
+    for (const k of [...sqlitePool.keys()]) evictSqliteHandle(k);
+    for (const k of [...providerPool.keys()]) evictPooledProvider(k);
+    return;
+  }
+  const prefix = `${projectId}::`;
+  for (const k of [...inspectCache.keys()]) {
+    if (k.startsWith(prefix)) inspectCache.delete(k);
+  }
+  for (const k of [...tableSchemaCache.keys()]) {
+    if (k.startsWith(prefix)) tableSchemaCache.delete(k);
+  }
+}
+
+export function closeAllStudioPools(): void {
+  invalidateStudioCaches();
+}
+
+process.once("exit", () => {
+  for (const k of [...sqlitePool.keys()]) evictSqliteHandle(k);
+});
+
 export interface EngineCapabilityBadge {
   key: string;
   label: string;
@@ -60,6 +213,7 @@ export interface StudioDataSource {
   target_summary: string;
   size_bytes?: number | null;
   latency_ms?: number | null;
+  cached?: boolean;
   capabilities: EngineCapabilityBadge[];
   tables: StudioTableSummary[];
   views: DataViewConfig[];
@@ -301,16 +455,30 @@ interface ParsedConsoleState {
 }
 
 export function readConsoleStateFile(stateFile?: string): ParsedConsoleState | null {
-  if (!stateFile || !fs.existsSync(stateFile)) return null;
+  if (!stateFile) return null;
+  const resolved = path.resolve(stateFile);
+  let mtimeMs = 0;
   try {
-    const parsed = JSON.parse(fs.readFileSync(stateFile, "utf-8")) as {
+    mtimeMs = fs.statSync(resolved).mtimeMs;
+  } catch {
+    consoleStateCache.delete(resolved);
+    return null;
+  }
+  const cached = consoleStateCache.get(resolved);
+  if (cached && cached.mtimeMs === mtimeMs) {
+    return cached.state;
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(resolved, "utf-8")) as {
       activeProfileId?: string | null;
       profiles?: RawConsoleStateProfile[];
     };
-    return {
+    const state: ParsedConsoleState = {
       activeProfileId: parsed.activeProfileId ?? null,
       profiles: Array.isArray(parsed.profiles) ? parsed.profiles : [],
     };
+    consoleStateCache.set(resolved, { mtimeMs, state });
+    return state;
   } catch {
     return null;
   }
@@ -320,15 +488,22 @@ export function listSqliteTablesDetailed(
   dbPath: string,
   tableDocs?: ProjectProfile["schema_docs"]
 ): StudioTableSummary[] {
-  if (!dbPath || !fs.existsSync(dbPath)) return [];
-  const db = new DatabaseSync(dbPath, { readOnly: true });
-  try {
+  if (!dbPath) return [];
+  const key = path.resolve(dbPath);
+  const mtimeMs = getSqliteMtime(key);
+  if (!mtimeMs) {
+    sqliteTablesCache.delete(key);
+    return [];
+  }
+  let cached = sqliteTablesCache.get(key);
+  if (!cached || cached.mtimeMs !== mtimeMs) {
+    const db = getPooledSqlite(key);
     const tables = db
       .prepare(
         "SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name"
       )
       .all() as Array<{ name: string }>;
-    return tables.map((t) => {
+    const rawTables = tables.map((t) => {
       const safe = quoteIdent(t.name);
       let rowCount = 0;
       let columns: StudioColumnMeta[] = [];
@@ -352,20 +527,27 @@ export function listSqliteTablesDetailed(
       } catch {
         rowCount = -1;
       }
-      const doc = tableDocs?.tables?.[t.name];
-      return {
-        name: t.name,
-        label: doc?.label || t.name,
-        description: doc?.description || `SQLite 表 ${t.name}`,
-        row_count: rowCount,
-        pk,
-        columns,
-        json_columns: doc?.json_columns,
-      };
+      return { name: t.name, row_count: rowCount, pk, columns };
     });
-  } finally {
-    db.close();
+    let sizeBytes = 0;
+    try {
+      sizeBytes = fs.statSync(key).size;
+    } catch {}
+    cached = { mtimeMs, sizeBytes, rawTables };
+    sqliteTablesCache.set(key, cached);
   }
+  return cached.rawTables.map((t) => {
+    const doc = tableDocs?.tables?.[t.name];
+    return {
+      name: t.name,
+      label: doc?.label || t.name,
+      description: doc?.description || `SQLite 表 ${t.name}`,
+      row_count: t.row_count,
+      pk: t.pk,
+      columns: t.columns,
+      json_columns: doc?.json_columns,
+    };
+  });
 }
 
 export function queryLocalSqlite(
@@ -378,18 +560,14 @@ export function queryLocalSqlite(
   if (!isReadOnlySql(sql)) {
     throw new Error("数据看板仅允许只读 SELECT / WITH 查询");
   }
-  const t0 = Date.now();
-  const db = new DatabaseSync(dbPath, { readOnly: true });
-  try {
-    const stmt = db.prepare(sql);
-    const rawRows = stmt.all() as Array<Record<string, unknown>>;
-    return {
-      rows: rawRows.map(redactRow),
-      duration_ms: Date.now() - t0,
-    };
-  } finally {
-    db.close();
-  }
+  const t0 = performance.now();
+  const db = getPooledSqlite(dbPath);
+  const stmt = db.prepare(sql);
+  const rawRows = stmt.all() as Array<Record<string, unknown>>;
+  return {
+    rows: rawRows.map(redactRow),
+    duration_ms: Number((performance.now() - t0).toFixed(2)),
+  };
 }
 
 export async function queryD1ViaCloudflare(
@@ -416,13 +594,27 @@ async function withSqlProvider<T>(
   spec: ProfileConnectionSpec,
   fn: (provider: SqlProvider, ctx: ExecutionContext) => Promise<T>
 ): Promise<T> {
-  const resolver = new DefaultSecretResolver({ env: process.env });
-  const provider = await createSqlProviderFromProfile(spec, resolver);
+  const key = providerPoolKey(spec);
+  let entry = providerPool.get(key);
+  if (!entry) {
+    const resolver = new DefaultSecretResolver({ env: process.env });
+    const provider = await createSqlProviderFromProfile(spec, resolver);
+    const timer = setTimeout(() => evictPooledProvider(key), PROVIDER_IDLE_MS);
+    timer.unref?.();
+    entry = { provider, timer };
+    providerPool.set(key, entry);
+  } else {
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => evictPooledProvider(key), PROVIDER_IDLE_MS);
+    entry.timer.unref?.();
+  }
   const ctx = makeExecCtx(spec.appId || "nicepro-cockpit", spec.id);
   try {
-    return await fn(provider, ctx);
-  } finally {
-    await provider.close().catch(() => undefined);
+    return await fn(entry.provider, ctx);
+  } catch (err) {
+    // 若底层连接损坏，驱逐缓存以便下次自动重建
+    evictPooledProvider(key);
+    throw err;
   }
 }
 
@@ -766,11 +958,80 @@ export function stripInternalSource(src: StudioDataSource): PublicStudioDataSour
   return pub;
 }
 
+function warmTableSchemaCache(
+  projectId: string,
+  sourceId: string,
+  tables: StudioTableSummary[],
+  sqliteMtime?: number
+): void {
+  const expires = Date.now() + SCHEMA_TTL_MS;
+  for (const t of tables) {
+    if (t.columns && t.columns.length > 0) {
+      const pk = t.pk || t.columns.find((c) => c.pk)?.name || t.columns[0]?.name || "";
+      tableSchemaCache.set(`${projectId}::${sourceId}::${t.name}`, {
+        expires,
+        sqliteMtime,
+        columns: t.columns,
+        pk,
+      });
+    }
+  }
+}
+
 export async function inspectDataSource(
   project: ProjectProfile,
-  source: StudioDataSource
+  source: StudioDataSource,
+  opts: { forceRefresh?: boolean } = {}
 ): Promise<PublicStudioDataSource> {
-  const t0 = Date.now();
+  const cacheKey = `${project.id}::${source.id}`;
+  const sqlitePath = source.kind === "sqlite" ? source._internal?.sqlitePath : undefined;
+  const curSqliteMtime = sqlitePath ? getSqliteMtime(path.resolve(sqlitePath)) : undefined;
+
+  if (!opts.forceRefresh) {
+    const cached = inspectCache.get(cacheKey);
+    if (
+      cached &&
+      Date.now() < cached.expires &&
+      (sqlitePath === undefined || cached.sqliteMtime === curSqliteMtime)
+    ) {
+      return { ...cached.data, cached: true, latency_ms: 0 };
+    }
+    const existingFlight = inFlightInspect.get(cacheKey);
+    if (existingFlight) {
+      return existingFlight;
+    }
+  }
+
+  const run = inspectDataSourceUncached(project, source, curSqliteMtime).then((res) => {
+    // 仅缓存成功/在线结果（离线/缺环境变量不长缓存，便于用户补齐后立即生效）
+    if (res.status === "online") {
+      inspectCache.set(cacheKey, {
+        expires: Date.now() + INSPECT_TTL_MS,
+        sqliteMtime: curSqliteMtime,
+        data: res,
+      });
+      warmTableSchemaCache(project.id, source.id, res.tables, curSqliteMtime);
+    }
+    return res;
+  });
+
+  inFlightInspect.set(cacheKey, run);
+  try {
+    return await run;
+  } finally {
+    if (inFlightInspect.get(cacheKey) === run) {
+      inFlightInspect.delete(cacheKey);
+    }
+  }
+}
+
+async function inspectDataSourceUncached(
+  project: ProjectProfile,
+  source: StudioDataSource,
+  _sqliteMtime?: number
+): Promise<PublicStudioDataSource> {
+  const t0 = performance.now();
+  const elapsed = () => Number((performance.now() - t0).toFixed(1));
   const tableDocs = project.schema_docs?.tables || {};
 
   try {
@@ -781,7 +1042,8 @@ export async function inspectDataSource(
           ...stripInternalSource(source),
           status: "uninitialized",
           status_text: dbPath ? `文件不存在：${path.basename(dbPath)}` : "未配置 SQLite 文件路径",
-          latency_ms: Date.now() - t0,
+          latency_ms: elapsed(),
+          cached: false,
         };
       }
       const tables = listSqliteTablesDetailed(dbPath, project.schema_docs);
@@ -791,7 +1053,8 @@ export async function inspectDataSource(
         status: "online",
         status_text: `本地只读连接正常 · ${tables.length} 张表`,
         size_bytes: sizeBytes,
-        latency_ms: Date.now() - t0,
+        latency_ms: elapsed(),
+        cached: false,
         tables,
       };
     }
@@ -802,46 +1065,45 @@ export async function inspectDataSource(
         dbId,
         "SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name"
       );
-      const tables: StudioTableSummary[] = await Promise.all(
-        tblRes.rows.map(async (r) => {
-          const name = String(r.name || "");
-          const doc = tableDocs[name];
-          try {
-            const [cntRes, infoRes] = await Promise.all([
-              queryD1ViaCloudflare(dbId, `SELECT COUNT(*) AS c FROM ${quoteIdent(name)}`),
-              queryD1ViaCloudflare(dbId, `PRAGMA table_info(${quoteIdent(name)})`),
-            ]);
-            const cols: StudioColumnMeta[] = infoRes.rows.map((c) => ({
-              name: String(c.name || ""),
-              type: String(c.type || "TEXT"),
-              pk: Number(c.pk || 0) > 0,
-              nullable: Number(c.notnull || 0) === 0,
-            }));
-            return {
-              name,
-              label: doc?.label || name,
-              description: doc?.description || `Cloudflare D1 表 ${name}`,
-              row_count: Number(cntRes.rows[0]?.c ?? 0),
-              pk: cols.find((c) => c.pk)?.name || cols[0]?.name || "",
-              columns: cols,
-              json_columns: doc?.json_columns,
-            };
-          } catch {
-            return {
-              name,
-              label: doc?.label || name,
-              description: doc?.description || `Cloudflare D1 表 ${name}`,
-              row_count: -1,
-              json_columns: doc?.json_columns,
-            };
-          }
-        })
-      );
+      const tables = await mapWithConcurrency(tblRes.rows, 6, async (r): Promise<StudioTableSummary> => {
+        const name = String(r.name || "");
+        const doc = tableDocs[name];
+        try {
+          const [cntRes, infoRes] = await Promise.all([
+            queryD1ViaCloudflare(dbId, `SELECT COUNT(*) AS c FROM ${quoteIdent(name)}`),
+            queryD1ViaCloudflare(dbId, `PRAGMA table_info(${quoteIdent(name)})`),
+          ]);
+          const cols: StudioColumnMeta[] = infoRes.rows.map((c) => ({
+            name: String(c.name || ""),
+            type: String(c.type || "TEXT"),
+            pk: Number(c.pk || 0) > 0,
+            nullable: Number(c.notnull || 0) === 0,
+          }));
+          return {
+            name,
+            label: doc?.label || name,
+            description: doc?.description || `Cloudflare D1 表 ${name}`,
+            row_count: Number(cntRes.rows[0]?.c ?? 0),
+            pk: cols.find((c) => c.pk)?.name || cols[0]?.name || "",
+            columns: cols,
+            json_columns: doc?.json_columns,
+          };
+        } catch {
+          return {
+            name,
+            label: doc?.label || name,
+            description: doc?.description || `Cloudflare D1 表 ${name}`,
+            row_count: -1,
+            json_columns: doc?.json_columns,
+          };
+        }
+      });
       return {
         ...stripInternalSource(source),
         status: "online",
         status_text: `云端 D1 正常 · ${tables.length} 张表`,
-        latency_ms: Date.now() - t0,
+        latency_ms: elapsed(),
+        cached: false,
         tables,
       };
     }
@@ -851,87 +1113,110 @@ export async function inspectDataSource(
       return await withTimeout(
         withSqlProvider(spec, async (provider, ctx) => {
           const desc = await provider.describe();
-          const tblQ = await provider.execute<{ table_name: string }>(
-            {
-              sql: "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type IN ('BASE TABLE', 'VIEW') ORDER BY table_name",
-              params: [],
-              operationId: "cockpit.pg.tables",
-              readOnly: true,
-            },
-            ctx
-          );
-          const sizeQ = await provider
-            .execute<{ bytes: string | number }>(
+          // 批量查询 public 下全部表、列、主键与库大小（消除 N+1 逐表探查）
+          const [tblQ, sizeQ, allColsQ, allPksQ] = await Promise.all([
+            provider.execute<{ table_name: string }>(
               {
-                sql: "SELECT pg_database_size(current_database()) AS bytes",
+                sql: "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type IN ('BASE TABLE', 'VIEW') ORDER BY table_name",
                 params: [],
-                operationId: "cockpit.pg.size",
+                operationId: "cockpit.pg.tables",
                 readOnly: true,
               },
               ctx
-            )
-            .catch(() => null);
+            ),
+            provider
+              .execute<{ bytes: string | number }>(
+                {
+                  sql: "SELECT pg_database_size(current_database()) AS bytes",
+                  params: [],
+                  operationId: "cockpit.pg.size",
+                  readOnly: true,
+                },
+                ctx
+              )
+              .catch(() => null),
+            provider.execute<{
+              table_name: string;
+              column_name: string;
+              data_type: string;
+              is_nullable: string;
+            }>(
+              {
+                sql: "SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema = 'public' ORDER BY table_name, ordinal_position",
+                params: [],
+                operationId: "cockpit.pg.all_columns",
+                readOnly: true,
+              },
+              ctx
+            ),
+            provider.execute<{ table_name: string; column_name: string }>(
+              {
+                sql: "SELECT tc.table_name, kcu.column_name FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = 'public'",
+                params: [],
+                operationId: "cockpit.pg.all_pks",
+                readOnly: true,
+              },
+              ctx
+            ),
+          ]);
 
-          const tables: StudioTableSummary[] = [];
-          for (const row of tblQ.rows) {
+          const pkByTable = new Map<string, Set<string>>();
+          for (const p of allPksQ.rows) {
+            const t = String(p.table_name);
+            let set = pkByTable.get(t);
+            if (!set) {
+              set = new Set();
+              pkByTable.set(t, set);
+            }
+            set.add(String(p.column_name));
+          }
+
+          const colsByTable = new Map<string, StudioColumnMeta[]>();
+          for (const c of allColsQ.rows) {
+            const t = String(c.table_name);
+            let list = colsByTable.get(t);
+            if (!list) {
+              list = [];
+              colsByTable.set(t, list);
+            }
+            const colName = String(c.column_name);
+            list.push({
+              name: colName,
+              type: String(c.data_type || "text").toUpperCase(),
+              pk: pkByTable.get(t)?.has(colName) || false,
+              nullable: c.is_nullable !== "NO",
+            });
+          }
+
+          const tables = await mapWithConcurrency(tblQ.rows, 6, async (row): Promise<StudioTableSummary> => {
             const name = String(row.table_name);
             const doc = tableDocs[name];
+            const cols = colsByTable.get(name) || [];
+            let rowCount = -1;
             try {
-              const [cntQ, colQ, pkQ] = await Promise.all([
-                provider.execute<{ c: string | number }>(
-                  {
-                    sql: `SELECT COUNT(*) AS c FROM ${quoteIdent(name)}`,
-                    params: [],
-                    operationId: "cockpit.pg.count",
-                    readOnly: true,
-                  },
-                  ctx
-                ),
-                provider.execute<{ column_name: string; data_type: string; is_nullable: string }>(
-                  {
-                    sql: "SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position",
-                    params: [{ type: "text", value: name }],
-                    operationId: "cockpit.pg.columns",
-                    readOnly: true,
-                  },
-                  ctx
-                ),
-                provider.execute<{ column_name: string }>(
-                  {
-                    sql: "SELECT kcu.column_name FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = 'public' AND tc.table_name = $1",
-                    params: [{ type: "text", value: name }],
-                    operationId: "cockpit.pg.pk",
-                    readOnly: true,
-                  },
-                  ctx
-                ),
-              ]);
-              const pkSet = new Set(pkQ.rows.map((p) => String(p.column_name)));
-              const cols: StudioColumnMeta[] = colQ.rows.map((c) => ({
-                name: String(c.column_name),
-                type: String(c.data_type || "text").toUpperCase(),
-                pk: pkSet.has(String(c.column_name)),
-                nullable: c.is_nullable !== "NO",
-              }));
-              tables.push({
-                name,
-                label: doc?.label || name,
-                description: doc?.description || `PostgreSQL 表 ${name}`,
-                row_count: Number(cntQ.rows[0]?.c ?? 0),
-                pk: cols.find((c) => c.pk)?.name || cols[0]?.name || "",
-                columns: cols,
-                json_columns: doc?.json_columns,
-              });
+              const cntQ = await provider.execute<{ c: string | number }>(
+                {
+                  sql: `SELECT COUNT(*) AS c FROM ${quoteIdent(name)}`,
+                  params: [],
+                  operationId: "cockpit.pg.count",
+                  readOnly: true,
+                },
+                ctx
+              );
+              rowCount = Number(cntQ.rows[0]?.c ?? 0);
             } catch {
-              tables.push({
-                name,
-                label: doc?.label || name,
-                description: doc?.description || `PostgreSQL 表 ${name}`,
-                row_count: -1,
-                json_columns: doc?.json_columns,
-              });
+              rowCount = -1;
             }
-          }
+            return {
+              name,
+              label: doc?.label || name,
+              description: doc?.description || `PostgreSQL 表 ${name}`,
+              row_count: rowCount,
+              pk: cols.find((c) => c.pk)?.name || cols[0]?.name || "",
+              columns: cols,
+              json_columns: doc?.json_columns,
+            };
+          });
 
           return {
             ...stripInternalSource(source),
@@ -939,7 +1224,8 @@ export async function inspectDataSource(
             status_text: `PostgreSQL 正常 · ${tables.length} 张表`,
             transport: desc.transport || source.transport,
             size_bytes: sizeQ?.rows?.[0]?.bytes ? Number(sizeQ.rows[0].bytes) : null,
-            latency_ms: Date.now() - t0,
+            latency_ms: elapsed(),
+            cached: false,
             tables,
           };
         }),
@@ -962,8 +1248,7 @@ export async function inspectDataSource(
             },
             ctx
           );
-          const tables: StudioTableSummary[] = [];
-          for (const row of tblQ.rows) {
+          const tables = await mapWithConcurrency(tblQ.rows, 6, async (row): Promise<StudioTableSummary> => {
             const name = String(row.name);
             const doc = tableDocs[name];
             try {
@@ -993,7 +1278,7 @@ export async function inspectDataSource(
                 pk: Number(c.pk || 0) > 0,
                 nullable: Number(c.notnull || 0) === 0,
               }));
-              tables.push({
+              return {
                 name,
                 label: doc?.label || name,
                 description: doc?.description || `${source.engine_label} 表 ${name}`,
@@ -1001,23 +1286,24 @@ export async function inspectDataSource(
                 pk: cols.find((c) => c.pk)?.name || cols[0]?.name || "",
                 columns: cols,
                 json_columns: doc?.json_columns,
-              });
+              };
             } catch {
-              tables.push({
+              return {
                 name,
                 label: doc?.label || name,
                 description: doc?.description || `${source.engine_label} 表 ${name}`,
                 row_count: -1,
                 json_columns: doc?.json_columns,
-              });
+              };
             }
-          }
+          });
           return {
             ...stripInternalSource(source),
             status: "online",
             status_text: `${source.engine_label} 正常 · ${tables.length} 张表`,
             transport: desc.transport || source.transport,
-            latency_ms: Date.now() - t0,
+            latency_ms: elapsed(),
+            cached: false,
             tables,
           };
         }),
@@ -1045,7 +1331,8 @@ export async function inspectDataSource(
             ? `服务在线${readyEngine ? ` · 底层 ${readyEngine}` : ""}`
             : "服务在线但 /ready 未就绪"
           : `HTTP ${hResp.status}`,
-        latency_ms: Date.now() - t0,
+        latency_ms: elapsed(),
+        cached: false,
       };
     }
 
@@ -1053,7 +1340,8 @@ export async function inspectDataSource(
       ...stripInternalSource(source),
       status: "offline",
       status_text: "无法识别的数据源配置",
-      latency_ms: Date.now() - t0,
+      latency_ms: elapsed(),
+      cached: false,
     };
   } catch (err) {
     const safeMsg = redactString(err instanceof Error ? err.message : String(err));
@@ -1063,7 +1351,8 @@ export async function inspectDataSource(
       status: missingEnv ? "needs_env" : "offline",
       status_text: missingEnv ? "缺少环境变量凭据" : "连接不可用",
       error: safeMsg,
-      latency_ms: Date.now() - t0,
+      latency_ms: elapsed(),
+      cached: false,
     };
   }
 }
@@ -1084,7 +1373,7 @@ export async function executeReadOnlySqlOnSource(
     return queryD1ViaCloudflare(source._internal.d1Id, sql);
   }
   if (source._internal?.profileSpec) {
-    const t0 = Date.now();
+    const t0 = performance.now();
     return await withTimeout(
       withSqlProvider(source._internal.profileSpec, async (provider, ctx) => {
         const res = await provider.execute<Record<string, unknown>>(
@@ -1098,7 +1387,7 @@ export async function executeReadOnlySqlOnSource(
         );
         return {
           rows: (res.rows || []).map(redactRow),
-          duration_ms: Date.now() - t0,
+          duration_ms: Number((performance.now() - t0).toFixed(2)),
         };
       }),
       10_000,
@@ -1135,7 +1424,7 @@ async function resolveSingleTableColumnsOnSqlite(
 }
 
 export async function browseTableOnSource(
-  _project: ProjectProfile,
+  project: ProjectProfile,
   source: StudioDataSource,
   tableName: string,
   opts: { page?: number; limit?: number; search?: string; sort?: string; dir?: "ASC" | "DESC" }
@@ -1157,7 +1446,9 @@ export async function browseTableOnSource(
   const cleanTable = tableName.trim();
   if (!cleanTable) throw new Error("缺少要浏览的表名");
   const safeTable = quoteIdent(cleanTable);
-  const t0 = Date.now();
+  const schemaKey = `${project.id}::${source.id}::${cleanTable}`;
+  const t0 = performance.now();
+  const elapsed = () => Number((performance.now() - t0).toFixed(2));
 
   if (source.status === "binding_only") {
     throw new Error(`${source.label} 仅支持 Cloudflare Workers Binding，无法在本地 Node 进程直接读取`);
@@ -1166,64 +1457,100 @@ export async function browseTableOnSource(
     throw new Error(`${source.label}：${source.status_text}，请先配置环境变量后重试`);
   }
 
-  // 1. 本地 SQLite（单连接内仅校验目标单表，避免全库 COUNT(*) 扫描）
+  // 1. 本地 SQLite（复用常驻只读连接 + Schema 缓存 + LIMIT+1 智能省略 COUNT(*)）
   if (source.kind === "sqlite") {
     const dbPath = source._internal?.sqlitePath;
     if (!dbPath || !fs.existsSync(dbPath)) {
       throw new Error(`本地 SQLite 文件不存在或尚未初始化：${dbPath || source.target_summary}`);
     }
-    const db = new DatabaseSync(dbPath, { readOnly: true });
-    try {
+    const resolvedPath = path.resolve(dbPath);
+    const curMtime = getSqliteMtime(resolvedPath);
+    const db = getPooledSqlite(resolvedPath);
+
+    let columns: StudioColumnMeta[];
+    let pk: string;
+    const cachedSchema = tableSchemaCache.get(schemaKey);
+    if (cachedSchema && Date.now() < cachedSchema.expires && cachedSchema.sqliteMtime === curMtime) {
+      columns = cachedSchema.columns;
+      pk = cachedSchema.pk;
+    } else {
       const meta = await resolveSingleTableColumnsOnSqlite(db, cleanTable);
       if (!meta.exists) {
         throw new Error(`在 ${source.label} 中未找到表「${cleanTable}」`);
       }
-      const { columns, pk } = meta;
-      const colNames = columns.map((c) => c.name);
-      const orderCol = opts.sort && colNames.includes(opts.sort) ? opts.sort : pk;
-      const orderClause = orderCol ? `ORDER BY ${quoteIdent(orderCol)} ${dir}` : "";
-
-      let whereSql = "";
-      const params: string[] = [];
-      if (search && colNames.length) {
-        whereSql = `WHERE (${colNames.map((c) => `CAST(${quoteIdent(c)} AS TEXT) LIKE ?`).join(" OR ")})`;
-        const pat = `%${search}%`;
-        for (let i = 0; i < colNames.length; i++) params.push(pat);
-      }
-      const cnt = db.prepare(`SELECT COUNT(*) AS c FROM ${safeTable} ${whereSql}`).get(...params) as { c?: number };
-      const rawRows = db
-        .prepare(`SELECT * FROM ${safeTable} ${whereSql} ${orderClause} LIMIT ? OFFSET ?`)
-        .all(...params, limit, offset) as Array<Record<string, unknown>>;
-      return {
-        table: cleanTable,
-        pk,
+      columns = meta.columns;
+      pk = meta.pk;
+      tableSchemaCache.set(schemaKey, {
+        expires: Date.now() + SCHEMA_TTL_MS,
+        sqliteMtime: curMtime,
         columns,
-        total: Number(cnt?.c ?? 0),
-        page,
-        limit,
-        rows: rawRows.map(redactRow),
-        duration_ms: Date.now() - t0,
-      };
-    } finally {
-      db.close();
+        pk,
+      });
     }
+
+    const colNames = columns.map((c) => c.name);
+    const orderCol = opts.sort && colNames.includes(opts.sort) ? opts.sort : pk;
+    const orderClause = orderCol ? `ORDER BY ${quoteIdent(orderCol)} ${dir}` : "";
+
+    let whereSql = "";
+    const params: string[] = [];
+    if (search && colNames.length) {
+      whereSql = `WHERE (${colNames.map((c) => `CAST(${quoteIdent(c)} AS TEXT) LIKE ?`).join(" OR ")})`;
+      const pat = `%${search}%`;
+      for (let i = 0; i < colNames.length; i++) params.push(pat);
+    }
+
+    const rawPlus = db
+      .prepare(`SELECT * FROM ${safeTable} ${whereSql} ${orderClause} LIMIT ? OFFSET ?`)
+      .all(...params, limit + 1, offset) as Array<Record<string, unknown>>;
+
+    let total: number;
+    let pageRows: Array<Record<string, unknown>>;
+    if (rawPlus.length <= limit && (offset === 0 || rawPlus.length > 0)) {
+      total = offset + rawPlus.length;
+      pageRows = rawPlus;
+    } else {
+      pageRows = rawPlus.slice(0, limit);
+      const cnt = db.prepare(`SELECT COUNT(*) AS c FROM ${safeTable} ${whereSql}`).get(...params) as { c?: number };
+      total = Number(cnt?.c ?? 0);
+    }
+    return {
+      table: cleanTable,
+      pk,
+      columns,
+      total,
+      page,
+      limit,
+      rows: pageRows.map(redactRow),
+      duration_ms: elapsed(),
+    };
   }
 
-  // 2. Cloudflare D1（仅查目标单表 PRAGMA table_info，避免每次翻页触发 20+ 次全库 REST 调用导致限流或超时）
+  // 2. Cloudflare D1（Schema 缓存 + LIMIT+1 智能省略 COUNT(*)，单页表仅 1 次 REST 往返）
   if (source.kind === "d1" && source._internal?.d1Id) {
     const dbId = source._internal.d1Id;
-    const infoRes = await queryD1ViaCloudflare(dbId, `PRAGMA table_info(${safeTable})`);
-    if (!infoRes.rows.length) {
-      throw new Error(`在 ${source.label} 中未找到表「${cleanTable}」`);
+    let columns: StudioColumnMeta[];
+    let pk: string;
+    const cachedSchema = tableSchemaCache.get(schemaKey);
+    if (cachedSchema && Date.now() < cachedSchema.expires) {
+      columns = cachedSchema.columns;
+      pk = cachedSchema.pk;
+    } else {
+      const infoRes = await queryD1ViaCloudflare(dbId, `PRAGMA table_info(${safeTable})`);
+      if (!infoRes.rows.length) {
+        throw new Error(`在 ${source.label} 中未找到表「${cleanTable}」`);
+      }
+      columns = infoRes.rows.map((c) => ({
+        name: String(c.name || ""),
+        type: String(c.type || "TEXT"),
+        pk: Number(c.pk || 0) > 0,
+        nullable: Number(c.notnull || 0) === 0,
+      }));
+      pk = columns.find((c) => c.pk)?.name || columns[0]?.name || "";
+      tableSchemaCache.set(schemaKey, { expires: Date.now() + SCHEMA_TTL_MS, columns, pk });
     }
-    const columns: StudioColumnMeta[] = infoRes.rows.map((c) => ({
-      name: String(c.name || ""),
-      type: String(c.type || "TEXT"),
-      pk: Number(c.pk || 0) > 0,
-      nullable: Number(c.notnull || 0) === 0,
-    }));
+
     const colNames = columns.map((c) => c.name);
-    const pk = columns.find((c) => c.pk)?.name || colNames[0] || "";
     const orderCol = opts.sort && colNames.includes(opts.sort) ? opts.sort : pk;
     const orderClause = orderCol ? `ORDER BY ${quoteIdent(orderCol)} ${dir}` : "";
 
@@ -1234,33 +1561,55 @@ export async function browseTableOnSource(
       const pat = `%${search}%`;
       for (let i = 0; i < colNames.length; i++) params.push(pat);
     }
-    const [cntRes, rowsRes] = await Promise.all([
-      queryD1ViaCloudflare(dbId, `SELECT COUNT(*) AS c FROM ${safeTable} ${whereSql}`, params),
-      queryD1ViaCloudflare(
+
+    try {
+      const rowsRes = await queryD1ViaCloudflare(
         dbId,
         `SELECT * FROM ${safeTable} ${whereSql} ${orderClause} LIMIT ? OFFSET ?`,
-        [...params, limit, offset]
-      ),
-    ]);
-    return {
-      table: cleanTable,
-      pk,
-      columns,
-      total: Number(cntRes.rows[0]?.c ?? 0),
-      page,
-      limit,
-      rows: rowsRes.rows,
-      duration_ms: rowsRes.duration_ms,
-    };
+        [...params, limit + 1, offset]
+      );
+      let total: number;
+      let pageRows: Array<Record<string, unknown>>;
+      if (rowsRes.rows.length <= limit && (offset === 0 || rowsRes.rows.length > 0)) {
+        total = offset + rowsRes.rows.length;
+        pageRows = rowsRes.rows;
+      } else {
+        pageRows = rowsRes.rows.slice(0, limit);
+        const cntRes = await queryD1ViaCloudflare(
+          dbId,
+          `SELECT COUNT(*) AS c FROM ${safeTable} ${whereSql}`,
+          params
+        );
+        total = Number(cntRes.rows[0]?.c ?? 0);
+      }
+      return {
+        table: cleanTable,
+        pk,
+        columns,
+        total,
+        page,
+        limit,
+        rows: pageRows,
+        duration_ms: rowsRes.duration_ms,
+      };
+    } catch (err) {
+      tableSchemaCache.delete(schemaKey);
+      throw err;
+    }
   }
 
-  // 3. PostgreSQL / 远程 libSQL / D1 REST Profile（单连接内只查目标单表列信息，极速响应）
+  // 3. PostgreSQL / 远程 libSQL / D1 REST Profile（复用连接池 + Schema 缓存 + LIMIT+1 省略 COUNT）
   if (source._internal?.profileSpec) {
     const isPg = source.kind === "postgres";
     return await withTimeout(
       withSqlProvider(source._internal.profileSpec, async (provider, ctx) => {
-        let columns: StudioColumnMeta[] = [];
-        if (isPg) {
+        let columns: StudioColumnMeta[];
+        let pk: string;
+        const cachedSchema = tableSchemaCache.get(schemaKey);
+        if (cachedSchema && Date.now() < cachedSchema.expires) {
+          columns = cachedSchema.columns;
+          pk = cachedSchema.pk;
+        } else if (isPg) {
           const [colQ, pkQ] = await Promise.all([
             provider.execute<{ column_name: string; data_type: string; is_nullable: string }>(
               {
@@ -1291,6 +1640,8 @@ export async function browseTableOnSource(
             pk: pkSet.has(String(c.column_name)),
             nullable: c.is_nullable !== "NO",
           }));
+          pk = columns.find((c) => c.pk)?.name || columns[0]?.name || "";
+          tableSchemaCache.set(schemaKey, { expires: Date.now() + SCHEMA_TTL_MS, columns, pk });
         } else {
           const infoQ = await provider.execute<{ name: string; type?: string; notnull?: number; pk?: number }>(
             {
@@ -1310,10 +1661,11 @@ export async function browseTableOnSource(
             pk: Number(c.pk || 0) > 0,
             nullable: Number(c.notnull || 0) === 0,
           }));
+          pk = columns.find((c) => c.pk)?.name || columns[0]?.name || "";
+          tableSchemaCache.set(schemaKey, { expires: Date.now() + SCHEMA_TTL_MS, columns, pk });
         }
 
         const colNames = columns.map((c) => c.name);
-        const pk = columns.find((c) => c.pk)?.name || colNames[0] || "";
         const orderCol = opts.sort && colNames.includes(opts.sort) ? opts.sort : pk;
         const orderClause = orderCol ? `ORDER BY ${quoteIdent(orderCol)} ${dir}` : "";
 
@@ -1333,36 +1685,49 @@ export async function browseTableOnSource(
           ? `LIMIT $${params.length + 1} OFFSET $${params.length + 2}`
           : "LIMIT ? OFFSET ?";
 
-        const [cntRes, rowsRes] = await Promise.all([
-          provider.execute<{ c: string | number }>(
-            {
-              sql: `SELECT COUNT(*) AS c FROM ${safeTable} ${whereSql}`,
-              params,
-              operationId: "cockpit.browse.count",
-              readOnly: true,
-            },
-            ctx
-          ),
-          provider.execute<Record<string, unknown>>(
+        try {
+          const rowsRes = await provider.execute<Record<string, unknown>>(
             {
               sql: `SELECT * FROM ${safeTable} ${whereSql} ${orderClause} ${limitClause}`,
-              params: [...params, { type: "int32", value: limit }, { type: "int32", value: offset }],
+              params: [...params, { type: "int32", value: limit + 1 }, { type: "int32", value: offset }],
               operationId: "cockpit.browse.rows",
               readOnly: true,
             },
             ctx
-          ),
-        ]);
-        return {
-          table: cleanTable,
-          pk,
-          columns,
-          total: Number(cntRes.rows[0]?.c ?? 0),
-          page,
-          limit,
-          rows: (rowsRes.rows || []).map(redactRow),
-          duration_ms: Date.now() - t0,
-        };
+          );
+          const rawPlus = rowsRes.rows || [];
+          let total: number;
+          let pageRows: Array<Record<string, unknown>>;
+          if (rawPlus.length <= limit && (offset === 0 || rawPlus.length > 0)) {
+            total = offset + rawPlus.length;
+            pageRows = rawPlus;
+          } else {
+            pageRows = rawPlus.slice(0, limit);
+            const cntRes = await provider.execute<{ c: string | number }>(
+              {
+                sql: `SELECT COUNT(*) AS c FROM ${safeTable} ${whereSql}`,
+                params,
+                operationId: "cockpit.browse.count",
+                readOnly: true,
+              },
+              ctx
+            );
+            total = Number(cntRes.rows[0]?.c ?? 0);
+          }
+          return {
+            table: cleanTable,
+            pk,
+            columns,
+            total,
+            page,
+            limit,
+            rows: pageRows.map(redactRow),
+            duration_ms: elapsed(),
+          };
+        } catch (err) {
+          tableSchemaCache.delete(schemaKey);
+          throw err;
+        }
       }),
       10_000,
       `${source.engine_label} 表浏览`
@@ -1417,7 +1782,10 @@ export function validateManualDbSourceInput(raw: Record<string, unknown>): Proje
   };
 }
 
-export async function compareProjectSources(project: ProjectProfile): Promise<{
+export async function compareProjectSources(
+  project: ProjectProfile,
+  opts: { forceRefresh?: boolean } = {}
+): Promise<{
   sources: Array<{
     id: string;
     label: string;
@@ -1437,7 +1805,7 @@ export async function compareProjectSources(project: ProjectProfile): Promise<{
   }>;
 }> {
   const sqlSources = resolveProjectDataSources(project).filter((s) => s.category === "sql");
-  const inspected = await Promise.all(sqlSources.map((s) => inspectDataSource(project, s)));
+  const inspected = await Promise.all(sqlSources.map((s) => inspectDataSource(project, s, opts)));
   const tableDocs = project.schema_docs?.tables || {};
 
   const tableNameSet = new Set<string>();

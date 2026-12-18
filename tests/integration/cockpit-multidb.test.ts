@@ -45,6 +45,8 @@ describe("apps/cockpit multi-DB visualization & studio API", () => {
   });
 
   afterAll(async () => {
+    const { closeAllStudioPools } = await import("../../apps/cockpit/src/studio-engines.js");
+    closeAllStudioPools();
     if (mockServer) {
       await new Promise<void>((resolve) => mockServer!.close(() => resolve()));
     }
@@ -248,15 +250,60 @@ describe("apps/cockpit multi-DB visualization & studio API", () => {
     });
     expect(addRes.status).toBe(200);
 
-    // 5. Inspect live SQLite source
+    // 5. Inspect live SQLite source + verify TTL cache & ?refresh=1 bypass
     const insRes = await app.request(
       `/api/projects/prompts-vault/studio/source/${encodeURIComponent("profile:sqlite-main")}/inspect`,
     );
     expect(insRes.status).toBe(200);
     const ins = (await insRes.json()) as any;
+    expect(ins.cached).toBe(false);
     expect(ins.source.status).toBe("online");
     expect(ins.source.tables.find((t: any) => t.name === "prompts").row_count).toBe(2);
     expect(ins.source.tables.find((t: any) => t.name === "prompts").pk).toBe("id");
+
+    const insCachedRes = await app.request(
+      `/api/projects/prompts-vault/studio/source/${encodeURIComponent("profile:sqlite-main")}/inspect`,
+    );
+    const insCached = (await insCachedRes.json()) as any;
+    expect(insCached.cached).toBe(true);
+    expect(insCached.source.latency_ms).toBe(0);
+
+    const insRefreshRes = await app.request(
+      `/api/projects/prompts-vault/studio/source/${encodeURIComponent("profile:sqlite-main")}/inspect?refresh=1`,
+    );
+    const insRefresh = (await insRefreshRes.json()) as any;
+    expect(insRefresh.cached).toBe(false);
+
+    // 5b. Verify LIMIT+1 COUNT elision accuracy on single-page, multi-page, last-page, and out-of-range page
+    const p1 = (await (
+      await app.request("/api/projects/prompts-vault/studio/query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source_id: "manual:sqlite-replica", table: "prompts", page: 1, limit: 2 }),
+      })
+    ).json()) as any;
+    expect(p1.total).toBe(3);
+    expect(p1.rows).toHaveLength(2);
+
+    const p2 = (await (
+      await app.request("/api/projects/prompts-vault/studio/query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source_id: "manual:sqlite-replica", table: "prompts", page: 2, limit: 2 }),
+      })
+    ).json()) as any;
+    expect(p2.total).toBe(3);
+    expect(p2.rows).toHaveLength(1);
+
+    const pOut = (await (
+      await app.request("/api/projects/prompts-vault/studio/query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source_id: "manual:sqlite-replica", table: "prompts", page: 5, limit: 2 }),
+      })
+    ).json()) as any;
+    expect(pOut.total).toBe(3);
+    expect(pOut.rows).toHaveLength(0);
 
     // 6. Paginated table browse with search + redaction
     const browseRes = await app.request("/api/projects/prompts-vault/studio/query", {

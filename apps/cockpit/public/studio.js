@@ -7,6 +7,103 @@ const SENSITIVE_COL_RE = /secret|encrypted|password|passwd|token_hash|private_ke
 const SQL_HIST_KEY = "nicepro-studio-sql-history-v1";
 const SIDEBAR_WIDTH_KEY = "nicepro-studio-sidebar-width";
 
+/* ==================== PERFORMANCE: BOUNDED CLIENT LRU CACHE & PREFETCH ==================== */
+
+const QUERY_CACHE_MAX = 30;
+const QUERY_CACHE_TTL_MS = 30_000;
+const QUERY_CACHE_STALE_MS = 10_000;
+const SOURCE_INSPECT_FRESH_MS = 30_000;
+
+const queryCache = new Map(); // key -> { ts, data }
+const prefetchInFlight = new Set();
+
+function lruGet(key) {
+  const entry = queryCache.get(key);
+  if (!entry) return null;
+  const age = Date.now() - entry.ts;
+  if (age > QUERY_CACHE_TTL_MS) {
+    queryCache.delete(key);
+    return null;
+  }
+  // 刷新 LRU 位置
+  queryCache.delete(key);
+  queryCache.set(key, entry);
+  return { data: entry.data, stale: age > QUERY_CACHE_STALE_MS };
+}
+
+function lruSet(key, data) {
+  if (queryCache.has(key)) queryCache.delete(key);
+  queryCache.set(key, { ts: Date.now(), data });
+  if (queryCache.size > QUERY_CACHE_MAX) {
+    const oldest = queryCache.keys().next().value;
+    if (oldest !== undefined) queryCache.delete(oldest);
+  }
+}
+
+function clearClientQueryCache() {
+  queryCache.clear();
+  prefetchInFlight.clear();
+}
+
+function makeTableCacheKey(projId, sourceId, table, page, limit, sortCol, sortDir, search) {
+  return `tbl|${projId}|${sourceId}|${table}|${page}|${limit}|${sortCol || ""}|${sortDir || ""}|${search || ""}`;
+}
+
+function makeViewCacheKey(projId, sourceId, viewId, search) {
+  return `view|${projId}|${sourceId}|${viewId}|${search || ""}`;
+}
+
+function nextQueryAbortSignal() {
+  if (studioState.activeQueryController) {
+    try { studioState.activeQueryController.abort(); } catch {}
+  }
+  studioState.activeQueryController = new AbortController();
+  return studioState.activeQueryController.signal;
+}
+
+function isAbortErr(err) {
+  return err && (err.name === "AbortError" || /aborted/i.test(String(err.message || "")));
+}
+
+function prefetchTablePage1(sourceId, tableName) {
+  const projId = state.activeProject?.id;
+  if (!projId || !sourceId || !tableName) return;
+  const src = studioState.sources.find((s) => s.id === sourceId);
+  if (!src || src.category !== "sql") return;
+  if (["needs_env", "binding_only", "uninitialized", "offline"].includes(src.status)) return;
+  const key = makeTableCacheKey(projId, sourceId, tableName, 1, studioState.limit, "", "DESC", "");
+  if (lruGet(key) || prefetchInFlight.has(key)) return;
+  prefetchInFlight.add(key);
+  api(`/api/projects/${encodeURIComponent(projId)}/studio/query`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      source_id: sourceId,
+      table: tableName,
+      page: 1,
+      limit: studioState.limit,
+      search: "",
+    }),
+  })
+    .then((res) => {
+      if (state.activeProject?.id === projId) lruSet(key, res);
+    })
+    .catch(() => {})
+    .finally(() => prefetchInFlight.delete(key));
+}
+
+function bindHoverPrefetch(el, fn) {
+  let timer = null;
+  el.addEventListener("mouseenter", () => {
+    clearTimeout(timer);
+    timer = setTimeout(fn, 120);
+  });
+  el.addEventListener("mouseleave", () => {
+    clearTimeout(timer);
+    timer = null;
+  });
+}
+
 const studioState = {
   projectId: "",
   overview: null,
@@ -34,6 +131,7 @@ const studioState = {
   lastCompareData: null,
   tableFilter: "",
   searchTimer: null,
+  activeQueryController: null,
   revision: 0,
   timer: null,
 };
@@ -311,6 +409,9 @@ function renderTabsBar() {
         closeTab(tab.key);
       }
     };
+    if (!active && tab.itemType === "table" && tab.sourceId && tab.table) {
+      bindHoverPrefetch(el, () => prefetchTablePage1(tab.sourceId, tab.table));
+    }
     bar.append(el);
   }
 }
@@ -485,6 +586,7 @@ function renderSourceList() {
             `/api/projects/${encodeURIComponent(state.activeProject.id)}/sources/${encodeURIComponent(src.id)}`,
             { method: "DELETE" }
           );
+          clearClientQueryCache();
           toast(`已移除「${src.label}」`);
           await loadStudioOverview();
         } catch (err) {
@@ -598,6 +700,9 @@ function renderTableAndViewTree() {
           else toast(`HTTP API 源仅支持通过已声明的快捷视图读取`);
         }
       };
+      if (!active && src.category === "sql" && !["needs_env", "binding_only", "uninitialized", "offline"].includes(src.status)) {
+        bindHoverPrefetch(btn, () => prefetchTablePage1(src.id, t.name));
+      }
       tableList.append(btn);
     }
   }
@@ -742,7 +847,7 @@ function renderUnavailableState(src) {
       </div>
     </div>`;
 
-  canvas.querySelector("#btn-state-retry")?.addEventListener("click", () => selectSource(src.id));
+  canvas.querySelector("#btn-state-retry")?.addEventListener("click", () => selectSource(src.id, { forceInspect: true }));
   canvas.querySelector("#btn-copy-env-cmd")?.addEventListener("click", () => {
     const pre = canvas.querySelector(".db-guide-cmd pre");
     if (pre) copyText(pre.textContent, "环境变量启动命令");
@@ -918,47 +1023,55 @@ function renderDataResult(result) {
     }
 
     const tbody = wrap.querySelector("tbody");
-    rows.forEach((row, idx) => {
-      const tr = document.createElement("tr");
-      tr.className = `clickable${idx === studioState.inspectedRowIndex ? " selected" : ""}`;
-      tr.dataset.rowIdx = String(idx);
+    // 单次批量字符串拼接 + 事件委托（消除每行独立 createElement 与数百个闭包监听）
+    const trsHtml = rows
+      .map((row, idx) => {
+        const cellsHtml = useCols
+          .map((c) => {
+            const val = row[c];
+            const html = formatCellHtml(c, val, {
+              isStatus: c === statusField,
+              isTime: c === timeField,
+            });
+            return `<td data-col="${esc(c)}" title="${esc(formatShortPlain(val))}（双击复制）">${html}<button type="button" class="cell-copy-btn" data-copy-col="${esc(c)}" title="复制此格" aria-label="复制">⧉</button></td>`;
+          })
+          .join("");
+        return `<tr class="clickable${idx === studioState.inspectedRowIndex ? " selected" : ""}" data-row-idx="${idx}"><td class="col-idx mono">${rowStart + idx + 1}</td>${cellsHtml}</tr>`;
+      })
+      .join("");
+    tbody.innerHTML = trsHtml;
 
-      const cellsHtml = useCols
-        .map((c) => {
-          const val = row[c];
-          const html = formatCellHtml(c, val, {
-            isStatus: c === statusField,
-            isTime: c === timeField,
-          });
-          return `<td data-col="${esc(c)}" title="${esc(formatShortPlain(val))}（双击复制）">${html}<button type="button" class="cell-copy-btn" data-copy-col="${esc(c)}" title="复制此格" aria-label="复制">⧉</button></td>`;
-        })
-        .join("");
-
-      tr.innerHTML = `<td class="col-idx mono">${rowStart + idx + 1}</td>${cellsHtml}`;
-      tr.onclick = (e) => {
-        const copyBtn = e.target.closest(".cell-copy-btn");
-        if (copyBtn) {
-          e.stopPropagation();
-          const colName = copyBtn.dataset.copyCol;
-          const v = row[colName];
-          const parsed = parseMaybeJson(v);
-          copyText(parsed !== null ? JSON.stringify(parsed, null, 2) : (v ?? ""), ` ${colName}`);
-          return;
-        }
-        const jsonPill = e.target.closest("[data-json-col]");
-        const focusCol = jsonPill ? jsonPill.dataset.jsonCol : undefined;
-        selectTableRow(idx, focusCol);
-      };
-      tr.ondblclick = (e) => {
-        const td = e.target.closest("td[data-col]");
-        if (!td) return;
-        const colName = td.dataset.col;
+    tbody.onclick = (e) => {
+      const tr = e.target.closest("tr[data-row-idx]");
+      if (!tr) return;
+      const idx = Number(tr.dataset.rowIdx);
+      const row = rows[idx];
+      if (!row) return;
+      const copyBtn = e.target.closest(".cell-copy-btn");
+      if (copyBtn) {
+        e.stopPropagation();
+        const colName = copyBtn.dataset.copyCol;
         const v = row[colName];
         const parsed = parseMaybeJson(v);
         copyText(parsed !== null ? JSON.stringify(parsed, null, 2) : (v ?? ""), ` ${colName}`);
-      };
-      tbody.append(tr);
-    });
+        return;
+      }
+      const jsonPill = e.target.closest("[data-json-col]");
+      const focusCol = jsonPill ? jsonPill.dataset.jsonCol : undefined;
+      selectTableRow(idx, focusCol);
+    };
+    tbody.ondblclick = (e) => {
+      const tr = e.target.closest("tr[data-row-idx]");
+      const td = e.target.closest("td[data-col]");
+      if (!tr || !td) return;
+      const row = rows[Number(tr.dataset.rowIdx)];
+      if (!row) return;
+      const colName = td.dataset.col;
+      const v = row[colName];
+      const parsed = parseMaybeJson(v);
+      copyText(parsed !== null ? JSON.stringify(parsed, null, 2) : (v ?? ""), ` ${colName}`);
+    };
+
     canvas.textContent = "";
     canvas.append(wrap);
     return;
@@ -969,63 +1082,69 @@ function renderDataResult(result) {
     pad.className = "db-padded";
     const list = document.createElement("div");
     list.className = "studio-timeline";
-    rows.forEach((row, idx) => {
-      const item = document.createElement("article");
-      item.className = "studio-tl-item";
-      const statusVal = statusField ? row[statusField] : "";
-      const badgeVal = badgeField ? row[badgeField] : "";
-      item.innerHTML = `
-        <div class="studio-tl-time mono">${esc(fmtTime(timeField ? row[timeField] : "") || "—")}</div>
-        <div class="studio-tl-body">
-          <div class="row-gap" style="justify-content:space-between">
-            <strong>${esc(formatShortPlain(row[titleField] ?? "未命名记录"))}</strong>
-            <div class="row-gap">
-              ${badgeVal ? `<span class="badge gray">${esc(formatShortPlain(badgeVal))}</span>` : ""}
-              ${statusVal ? `<span class="badge ${statusTone(statusVal)}">${esc(formatShortPlain(statusVal))}</span>` : ""}
+    list.innerHTML = rows
+      .map((row, idx) => {
+        const statusVal = statusField ? row[statusField] : "";
+        const badgeVal = badgeField ? row[badgeField] : "";
+        return `<article class="studio-tl-item" data-row-idx="${idx}">
+          <div class="studio-tl-time mono">${esc(fmtTime(timeField ? row[timeField] : "") || "—")}</div>
+          <div class="studio-tl-body">
+            <div class="row-gap" style="justify-content:space-between">
+              <strong>${esc(formatShortPlain(row[titleField] ?? "未命名记录"))}</strong>
+              <div class="row-gap">
+                ${badgeVal ? `<span class="badge gray">${esc(formatShortPlain(badgeVal))}</span>` : ""}
+                ${statusVal ? `<span class="badge ${statusTone(statusVal)}">${esc(formatShortPlain(statusVal))}</span>` : ""}
+              </div>
             </div>
+            ${subField && row[subField] != null && row[subField] !== "" ? `<div class="muted mono" style="margin-top:4px">${esc(formatShortPlain(row[subField]))}</div>` : ""}
+            ${row.error ? `<div class="studio-err-line">${esc(row.error)}</div>` : ""}
           </div>
-          ${subField && row[subField] != null && row[subField] !== "" ? `<div class="muted mono" style="margin-top:4px">${esc(formatShortPlain(row[subField]))}</div>` : ""}
-          ${row.error ? `<div class="studio-err-line">${esc(row.error)}</div>` : ""}
-        </div>`;
-      item.onclick = () => selectTableRow(idx);
-      list.append(item);
-    });
+        </article>`;
+      })
+      .join("");
+    list.onclick = (e) => {
+      const item = e.target.closest("[data-row-idx]");
+      if (item) selectTableRow(Number(item.dataset.rowIdx));
+    };
     pad.append(list);
     canvas.textContent = "";
     canvas.append(pad);
     return;
   }
 
-  // Cards layout
+  // Cards layout（单次拼接 + 事件委托）
   const pad = document.createElement("div");
   pad.className = "db-padded";
   const grid = document.createElement("div");
   grid.className = "studio-cards";
-  rows.forEach((row, idx) => {
-    const card = document.createElement("article");
-    card.className = "studio-card";
-    const statusVal = statusField ? row[statusField] : "";
-    const badgeVal = badgeField ? row[badgeField] : "";
-    const metaEntries = cols
-      .filter((c) => c !== titleField && c !== subField && c !== statusField && c !== badgeField && c !== timeField && !/^data$/i.test(c))
-      .filter((c) => row[c] !== null && row[c] !== undefined && row[c] !== "")
-      .slice(0, 4);
+  grid.innerHTML = rows
+    .map((row, idx) => {
+      const statusVal = statusField ? row[statusField] : "";
+      const badgeVal = badgeField ? row[badgeField] : "";
+      const metaEntries = cols
+        .filter((c) => c !== titleField && c !== subField && c !== statusField && c !== badgeField && c !== timeField && !/^data$/i.test(c))
+        .filter((c) => row[c] !== null && row[c] !== undefined && row[c] !== "")
+        .slice(0, 4);
 
-    card.innerHTML = `
-      <div class="row-gap" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap">
-        <strong class="studio-card-title">${esc(formatShortPlain(row[titleField] ?? "未命名记录"))}</strong>
-        ${statusVal ? `<span class="badge ${statusTone(statusVal)}">${esc(formatShortPlain(statusVal))}</span>` : badgeVal ? `<span class="badge blue">${esc(formatShortPlain(badgeVal))}</span>` : ""}
-      </div>
-      ${subField && row[subField] != null && row[subField] !== "" ? `<div class="muted mono studio-card-sub">${esc(formatShortPlain(row[subField]))}</div>` : ""}
-      ${metaEntries.length ? `<div class="studio-card-meta">${metaEntries.map((c) => `<span><em>${esc(c)}</em> ${esc(formatShortPlain(row[c]))}</span>`).join("")}</div>` : ""}
-      ${row.error ? `<div class="studio-err-line">${esc(row.error)}</div>` : ""}
-      <div class="studio-card-foot">
-        <span class="muted mono">${esc(fmtTime(timeField ? row[timeField] : "") || "—")}</span>
-        <span class="muted">详情 →</span>
-      </div>`;
-    card.onclick = () => selectTableRow(idx);
-    grid.append(card);
-  });
+      return `<article class="studio-card" data-row-idx="${idx}">
+        <div class="row-gap" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap">
+          <strong class="studio-card-title">${esc(formatShortPlain(row[titleField] ?? "未命名记录"))}</strong>
+          ${statusVal ? `<span class="badge ${statusTone(statusVal)}">${esc(formatShortPlain(statusVal))}</span>` : badgeVal ? `<span class="badge blue">${esc(formatShortPlain(badgeVal))}</span>` : ""}
+        </div>
+        ${subField && row[subField] != null && row[subField] !== "" ? `<div class="muted mono studio-card-sub">${esc(formatShortPlain(row[subField]))}</div>` : ""}
+        ${metaEntries.length ? `<div class="studio-card-meta">${metaEntries.map((c) => `<span><em>${esc(c)}</em> ${esc(formatShortPlain(row[c]))}</span>`).join("")}</div>` : ""}
+        ${row.error ? `<div class="studio-err-line">${esc(row.error)}</div>` : ""}
+        <div class="studio-card-foot">
+          <span class="muted mono">${esc(fmtTime(timeField ? row[timeField] : "") || "—")}</span>
+          <span class="muted">详情 →</span>
+        </div>
+      </article>`;
+    })
+    .join("");
+  grid.onclick = (e) => {
+    const card = e.target.closest("[data-row-idx]");
+    if (card) selectTableRow(Number(card.dataset.rowIdx));
+  };
   pad.append(grid);
   canvas.textContent = "";
   canvas.append(pad);
@@ -1222,7 +1341,7 @@ function renderComparisonContent() {
   });
 }
 
-async function openComparisonView() {
+async function openComparisonView(forceRefresh = false) {
   if (!state.activeProject) return;
   const rev = ++studioState.revision;
   studioState.workMode = "compare";
@@ -1235,11 +1354,16 @@ async function openComparisonView() {
   updatePager();
 
   $("#studio-active-name").textContent = "多数据库表行数一致性对比";
-  $("#studio-meta").textContent = "正在并发探查全部 SQL 引擎…";
-  renderTableSkeleton();
+  if (!forceRefresh && studioState.lastCompareData && studioState.lastCompareData.project_id === state.activeProject.id) {
+    renderComparisonContent();
+  } else {
+    $("#studio-meta").textContent = "正在并发探查全部 SQL 引擎…";
+    renderTableSkeleton();
+  }
 
   try {
-    const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/compare`);
+    const qs = forceRefresh ? "?refresh=1" : "";
+    const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/compare${qs}`);
     if (rev !== studioState.revision) return;
     studioState.lastCompareData = res;
     renderComparisonContent();
@@ -1280,15 +1404,17 @@ function renderQueryErrorCard(title, errMsg, onRetry) {
     </div>`;
   canvas.querySelector("#btn-err-retry")?.addEventListener("click", () => onRetry());
   canvas.querySelector("#btn-err-inspect")?.addEventListener("click", () => {
-    if (src) selectSource(src.id);
+    if (src) selectSource(src.id, { forceInspect: true });
   });
   canvas.querySelector("#btn-err-switch-alt")?.addEventListener("click", () => {
     if (readyAlternative) selectSource(readyAlternative.id);
   });
 }
 
-export async function runTableBrowse(tableName, page = 1) {
+export async function runTableBrowse(tableName, page = 1, opts = {}) {
   if (!state.activeProject || !studioState.activeSourceId) return;
+  const projId = state.activeProject.id;
+  const sourceId = studioState.activeSourceId;
   const src = getActiveSource();
   if (src && ["needs_env", "binding_only", "uninitialized"].includes(src.status)) {
     studioState.workMode = "data";
@@ -1328,44 +1454,74 @@ export async function runTableBrowse(tableName, page = 1) {
   syncToolbarControls();
 
   const tblMeta = src?.tables?.find((t) => t.name === tableName);
-  $("#studio-active-name").textContent = tableName;
-  $("#studio-meta").textContent = `${tblMeta?.label && tblMeta.label !== tableName ? `${tblMeta.label} · ` : ""}加载中…`;
-  renderTableSkeleton();
+  const labelPart = tblMeta?.label && tblMeta.label !== tableName ? `${tblMeta.label} · ` : "";
+  const sortPart = studioState.sortCol ? ` · 按 ${studioState.sortCol} ${studioState.sortDir === "ASC" ? "↑" : "↓"}` : "";
+  const searchVal = $("#studio-search").value.trim();
+  const cacheKey = makeTableCacheKey(
+    projId,
+    sourceId,
+    tableName,
+    page,
+    studioState.limit,
+    studioState.sortCol,
+    studioState.sortCol ? studioState.sortDir : "DESC",
+    searchVal
+  );
 
+  $("#studio-active-name").textContent = tableName;
+
+  // 命中客户端 LRU 缓存 → 0ms 秒开（若超过 10s 静默后台回源刷新 SWR）
+  const hit = !opts.forceRefresh ? lruGet(cacheKey) : null;
+  if (hit) {
+    const res = hit.data;
+    studioState.lastResult = res;
+    studioState.total = res.total || 0;
+    updatePager();
+    renderDataResult(res);
+    $("#studio-meta").textContent = `${labelPart}${fmtNum(res.total)} 行 · 0ms 缓存${sortPart}`;
+    if (!hit.stale) return;
+  } else {
+    $("#studio-meta").textContent = `${labelPart}加载中…`;
+    renderTableSkeleton();
+  }
+
+  const signal = nextQueryAbortSignal();
   try {
-    const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/query`, {
+    const res = await api(`/api/projects/${encodeURIComponent(projId)}/studio/query`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal,
       body: JSON.stringify({
-        source_id: studioState.activeSourceId,
+        source_id: sourceId,
         table: tableName,
         page,
         limit: studioState.limit,
-        search: $("#studio-search").value.trim(),
+        search: searchVal,
         sort: studioState.sortCol || undefined,
         dir: studioState.sortCol ? studioState.sortDir : undefined,
       }),
     });
+    lruSet(cacheKey, res);
     if (rev !== studioState.revision) return;
     studioState.lastResult = res;
     studioState.total = res.total || 0;
     updatePager();
     renderDataResult(res);
-    const labelPart = tblMeta?.label && tblMeta.label !== tableName ? `${tblMeta.label} · ` : "";
-    const sortPart = studioState.sortCol ? ` · 按 ${studioState.sortCol} ${studioState.sortDir === "ASC" ? "↑" : "↓"}` : "";
     $("#studio-meta").textContent = `${labelPart}${fmtNum(res.total)} 行 · ${res.duration_ms} ms${sortPart}`;
   } catch (err) {
-    if (rev !== studioState.revision) return;
+    if (isAbortErr(err) || rev !== studioState.revision) return;
+    if (hit) return; // 静默 SWR 失败时保留已显示的缓存数据
     studioState.lastResult = null;
     studioState.total = 0;
     updatePager();
     $("#studio-meta").textContent = `暂不可读取`;
-    renderQueryErrorCard(`表 ${tableName} 暂不可读取`, err.message, () => runTableBrowse(tableName, page));
+    renderQueryErrorCard(`表 ${tableName} 暂不可读取`, err.message, () => runTableBrowse(tableName, page, { forceRefresh: true }));
   }
 }
 
-export async function runStudioView(viewId) {
+export async function runStudioView(viewId, opts = {}) {
   if (!state.activeProject) return;
+  const projId = state.activeProject.id;
   const rev = ++studioState.revision;
   studioState.workMode = "data";
   studioState.activeItemType = "view";
@@ -1378,6 +1534,7 @@ export async function runStudioView(viewId) {
 
   const src = getActiveSource();
   const viewCfg = src?.views?.find((v) => v.id === viewId) || studioState.overview?.views?.find((v) => v.id === viewId);
+  const sourceId = studioState.activeSourceId || viewCfg?.source_id || "";
   if (viewCfg?.layout && !studioState.userLockedLayout) {
     studioState.layout = viewCfg.layout;
   }
@@ -1397,29 +1554,44 @@ export async function runStudioView(viewId) {
   renderTableAndViewTree();
   syncToolbarControls();
 
+  const searchVal = $("#studio-search").value.trim();
+  const cacheKey = makeViewCacheKey(projId, sourceId, viewId, searchVal);
   $("#studio-active-name").textContent = viewCfg?.title || viewId;
-  $("#studio-meta").textContent = "加载中…";
-  renderTableSkeleton();
 
+  const hit = !opts.forceRefresh ? lruGet(cacheKey) : null;
+  if (hit) {
+    studioState.lastResult = hit.data;
+    renderDataResult(hit.data);
+    $("#studio-meta").textContent = `${fmtNum(hit.data.total_returned)} 条 · 0ms 缓存`;
+    if (!hit.stale) return;
+  } else {
+    $("#studio-meta").textContent = "加载中…";
+    renderTableSkeleton();
+  }
+
+  const signal = nextQueryAbortSignal();
   try {
-    const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/query`, {
+    const res = await api(`/api/projects/${encodeURIComponent(projId)}/studio/query`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal,
       body: JSON.stringify({
-        source_id: studioState.activeSourceId || viewCfg?.source_id,
+        source_id: sourceId || undefined,
         view_id: viewId,
-        search: $("#studio-search").value.trim(),
+        search: searchVal,
       }),
     });
+    lruSet(cacheKey, res);
     if (rev !== studioState.revision) return;
     studioState.lastResult = res;
     renderDataResult(res);
     $("#studio-meta").textContent = `${fmtNum(res.total_returned)} 条 · ${res.duration_ms} ms`;
   } catch (err) {
-    if (rev !== studioState.revision) return;
+    if (isAbortErr(err) || rev !== studioState.revision) return;
+    if (hit) return;
     studioState.lastResult = null;
     $("#studio-meta").textContent = "加载失败";
-    renderQueryErrorCard(`视图加载失败`, err.message, () => runStudioView(viewId));
+    renderQueryErrorCard(`视图加载失败`, err.message, () => runStudioView(viewId, { forceRefresh: true }));
   }
 }
 
@@ -1438,10 +1610,12 @@ async function runStudioSql() {
   syncToolbarControls();
   $("#studio-active-name").textContent = "只读 SQL 查询";
   $("#studio-meta").textContent = "执行中…";
+  const signal = nextQueryAbortSignal();
   try {
     const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/query`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal,
       body: JSON.stringify({
         source_id: studioState.activeSourceId,
         sql,
@@ -1454,7 +1628,7 @@ async function runStudioSql() {
     renderDataResult(res);
     $("#studio-meta").textContent = `返回 ${fmtNum(res.total_returned)} 行 · ${res.duration_ms} ms`;
   } catch (err) {
-    if (rev !== studioState.revision) return;
+    if (isAbortErr(err) || rev !== studioState.revision) return;
     $("#studio-meta").textContent = "执行失败";
     if (errBox) {
       errBox.textContent = err.message;
@@ -1463,7 +1637,7 @@ async function runStudioSql() {
   }
 }
 
-async function inspectCurrentSource(notify = false) {
+async function inspectCurrentSource(notify = false, forceRefresh = false) {
   const src = getActiveSource();
   const projId = state.activeProject?.id;
   if (!projId || !src) return null;
@@ -1471,20 +1645,21 @@ async function inspectCurrentSource(notify = false) {
   const btn = $("#btn-studio-inspect-source");
   if (btn) btn.disabled = true;
   try {
+    const qs = forceRefresh ? "?refresh=1" : "";
     const res = await api(
-      `/api/projects/${encodeURIComponent(projId)}/studio/source/${encodeURIComponent(targetSourceId)}/inspect`
+      `/api/projects/${encodeURIComponent(projId)}/studio/source/${encodeURIComponent(targetSourceId)}/inspect${qs}`
     );
     if (state.activeProject?.id !== projId) return null;
     const idx = studioState.sources.findIndex((s) => s.id === targetSourceId);
     if (idx >= 0 && res.source) {
-      studioState.sources[idx] = { ...studioState.sources[idx], ...res.source };
+      studioState.sources[idx] = { ...studioState.sources[idx], ...res.source, _inspectedAt: Date.now() };
     }
     if (studioState.activeSourceId === targetSourceId) {
       renderSourceList();
       renderTableAndViewTree();
       syncToolbarControls();
     }
-    if (notify) toast(`${src.engine_label} 探查完成`);
+    if (notify) toast(`${src.engine_label} 探查完成${res.cached ? "（缓存）" : ""}`);
     return studioState.sources[idx] || res.source;
   } catch (err) {
     if (notify) toast(`探查失败：${err.message}`);
@@ -1514,7 +1689,13 @@ export async function selectSource(sourceId, opts = {}) {
   renderTableAndViewTree();
   syncToolbarControls();
 
-  const live = (await inspectCurrentSource(false)) || src;
+  // 若该数据源 30 秒内已探查在线且未强制刷新，跳过阻塞探查实现 0ms 跨库切页
+  const isRecentlyOnline =
+    !opts.forceInspect &&
+    src.status === "online" &&
+    src._inspectedAt &&
+    Date.now() - src._inspectedAt < SOURCE_INSPECT_FRESH_MS;
+  const live = isRecentlyOnline ? src : (await inspectCurrentSource(false, Boolean(opts.forceInspect))) || src;
   if (studioState.activeSourceId !== sourceId) return;
 
   if (opts.table && live.category === "sql") {
@@ -1608,9 +1789,10 @@ export async function loadStudioOverview(opts = {}) {
     return;
   }
 
-  // 切换项目时重置标签页与当前源
+  // 切换项目时重置标签页、当前源与客户端查询缓存
   const projId = p.id;
   if (studioState.projectId && studioState.projectId !== projId) {
+    clearClientQueryCache();
     studioState.tabs = [];
     studioState.activeTabKey = "";
     studioState.activeSourceId = "";
@@ -1951,6 +2133,7 @@ async function saveManualSource() {
     });
     $("#studio-add-source-card").hidden = true;
     $("#src-label").value = "";
+    clearClientQueryCache();
     toast(`已挂载「${res.source.label}」`);
     await loadStudioOverview({ sourceId: `manual:${res.source.id}` });
   } catch (err) {
@@ -1973,6 +2156,7 @@ async function connectNicePro() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     });
+    clearClientQueryCache();
     await loadProjects();
     const target = res.projects?.find((x) => x.local_sqlite_path || x.d1_id) || res.projects?.[0];
     if (target) activateProject(target, false);
@@ -1986,7 +2170,7 @@ async function connectNicePro() {
 
 $("#btn-connect-nicepro")?.addEventListener("click", connectNicePro);
 $("#btn-studio-connect-np")?.addEventListener("click", connectNicePro);
-$("#btn-studio-inspect-source")?.addEventListener("click", () => inspectCurrentSource(true));
+$("#btn-studio-inspect-source")?.addEventListener("click", () => inspectCurrentSource(true, true));
 $("#btn-studio-compare")?.addEventListener("click", () => {
   if (studioState.workMode === "compare") {
     const sid = studioState.activeSourceId || studioState.sources[0]?.id;
@@ -2013,23 +2197,23 @@ document.querySelectorAll("[data-src-preset]").forEach((btn) => {
   btn.addEventListener("click", () => applyAddSourcePreset(btn.dataset.srcPreset));
 });
 
-function rerunCurrent() {
+function rerunCurrent(forceRefresh = false) {
   if (studioState.workMode === "compare") {
-    openComparisonView();
+    openComparisonView(forceRefresh);
   } else if (studioState.workMode === "schema") {
-    inspectCurrentSource(false).then(() => renderSchemaView());
+    inspectCurrentSource(false, forceRefresh).then(() => renderSchemaView());
   } else if (studioState.workMode === "sql") {
     runStudioSql();
   } else if (studioState.activeItemType === "table" && studioState.activeTable) {
-    runTableBrowse(studioState.activeTable, 1);
+    runTableBrowse(studioState.activeTable, forceRefresh ? studioState.page : 1, { forceRefresh });
   } else if (studioState.activeItemType === "view" && studioState.activeViewId) {
-    runStudioView(studioState.activeViewId);
+    runStudioView(studioState.activeViewId, { forceRefresh });
   } else {
     loadStudioOverview();
   }
 }
 
-$("#btn-studio-refresh")?.addEventListener("click", rerunCurrent);
+$("#btn-studio-refresh")?.addEventListener("click", () => rerunCurrent(true));
 $("#studio-search")?.addEventListener("input", () => {
   syncToolbarControls();
   clearTimeout(studioState.searchTimer);
@@ -2213,7 +2397,7 @@ $("#studio-autorefresh")?.addEventListener("change", (e) => {
   studioState.timer = null;
   if (e.target.checked) {
     studioState.timer = setInterval(() => {
-      if (document.body.dataset.mode === "studio") rerunCurrent();
+      if (document.body.dataset.mode === "studio") rerunCurrent(true);
     }, 15000);
     toast("已开启 15 秒自动刷新");
   }

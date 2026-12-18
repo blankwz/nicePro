@@ -19,6 +19,7 @@ import {
   compareProjectSources,
   executeReadOnlySqlOnSource,
   inspectDataSource,
+  invalidateStudioCaches,
   isReadOnlySql,
   listSqliteTablesDetailed,
   queryD1ViaCloudflare,
@@ -29,6 +30,7 @@ import {
   stripInternalSource,
   stripSourceSuffix,
   validateManualDbSourceInput,
+  type StudioDataSource,
 } from "./studio-engines.js";
 
 export { isReadOnlySql };
@@ -343,8 +345,8 @@ function buildNiceProViews(app: DiscoveredNiceProApp, existingD1Id?: string): Da
   return views;
 }
 
-function getEffectiveViews(project: ProjectProfile): DataViewConfig[] {
-  const sources = resolveProjectDataSources(project);
+function getEffectiveViews(project: ProjectProfile, preResolved?: StudioDataSource[]): DataViewConfig[] {
+  const sources = preResolved || resolveProjectDataSources(project);
   const grouped = sources.flatMap((s) => s.views);
   if (grouped.length) return grouped;
 
@@ -526,6 +528,7 @@ export function registerStudioRoutes(app: Hono): void {
     }
 
     saveProjects(list);
+    invalidateStudioCaches();
     return c.json({
       ok: true,
       count: touched.length,
@@ -562,6 +565,7 @@ export function registerStudioRoutes(app: Hono): void {
         updated_at: new Date().toISOString(),
       };
       saveProjects(list);
+      invalidateStudioCaches(projectId);
       return c.json({
         ok: true,
         source: validated,
@@ -585,6 +589,7 @@ export function registerStudioRoutes(app: Hono): void {
       updated_at: new Date().toISOString(),
     };
     saveProjects(list);
+    invalidateStudioCaches(projectId);
     return c.json({
       ok: true,
       data_sources: resolveProjectDataSources(list[idx]).map(stripInternalSource),
@@ -634,7 +639,7 @@ export function registerStudioRoutes(app: Hono): void {
     const allSources = resolveProjectDataSources(project);
     const publicSources = allSources.map(stripInternalSource);
     const activeSource = publicSources.find((s) => s.active) || publicSources[0] || null;
-    const views = getEffectiveViews(project);
+    const views = getEffectiveViews(project, allSources);
     const declaredTables = Object.entries(project.schema_docs?.tables || {}).map(([name, doc]) => ({
       name,
       label: doc.label || name,
@@ -687,15 +692,17 @@ export function registerStudioRoutes(app: Hono): void {
     const sources = resolveProjectDataSources(project);
     const target = sources.find((s) => s.id === sourceId);
     if (!target) return c.json({ ok: false, error: `数据源不存在：${sourceId}` }, 404);
-    const inspected = await inspectDataSource(project, target);
-    return c.json({ ok: true, source: inspected });
+    const forceRefresh = c.req.query("refresh") === "1";
+    const inspected = await inspectDataSource(project, target, { forceRefresh });
+    return c.json({ ok: true, cached: Boolean(inspected.cached), source: inspected });
   });
 
   /* ---- 多数据库跨引擎一致性对比（表行数横向对拍） ---- */
   app.get("/api/projects/:id/studio/compare", async (c) => {
     const project = getProjectById(c.req.param("id"));
     if (!project) return c.json({ ok: false, error: "项目不存在" }, 404);
-    const comparison = await compareProjectSources(project);
+    const forceRefresh = c.req.query("refresh") === "1";
+    const comparison = await compareProjectSources(project, { forceRefresh });
     return c.json({ ok: true, project_id: project.id, ...comparison });
   });
 
@@ -721,7 +728,7 @@ export function registerStudioRoutes(app: Hono): void {
       .catch(() => ({} as Record<string, undefined>));
 
     const allSources = resolveProjectDataSources(project);
-    const views = getEffectiveViews(project);
+    const views = getEffectiveViews(project, allSources);
     const view = body.view_id ? views.find((v) => v.id === body.view_id) : undefined;
 
     // 1. 定位目标数据源对象
@@ -838,21 +845,24 @@ export function registerStudioRoutes(app: Hono): void {
         kpis.push({ label: "底层数据引擎", value: project.nicepro.active_engine.toUpperCase(), tone: "neutral" });
       }
     } else if (view?.kpis?.length && !body.sql) {
-      for (const kpi of view.kpis) {
-        try {
-          const r = await runSql(kpi.sql);
-          const first = r.rows[0];
-          const val = first ? Object.values(first)[0] : 0;
-          kpis.push({
-            label: kpi.label,
-            value: typeof val === "number" || typeof val === "string" ? val : String(val ?? 0),
-            unit: kpi.unit,
-            tone: kpi.tone || "neutral",
-          });
-        } catch {
-          kpis.push({ label: kpi.label, value: "—", unit: kpi.unit, tone: "neutral" });
-        }
-      }
+      const kpiResults = await Promise.all(
+        view.kpis.map(async (kpi) => {
+          try {
+            const r = await runSql(kpi.sql);
+            const first = r.rows[0];
+            const val = first ? Object.values(first)[0] : 0;
+            return {
+              label: kpi.label,
+              value: typeof val === "number" || typeof val === "string" ? val : String(val ?? 0),
+              unit: kpi.unit,
+              tone: kpi.tone || "neutral",
+            };
+          } catch {
+            return { label: kpi.label, value: "—", unit: kpi.unit, tone: "neutral" };
+          }
+        })
+      );
+      kpis.push(...kpiResults);
     } else {
       kpis.push({ label: "返回记录数", value: rows.length, tone: "accent" });
       kpis.push({ label: "执行耗时", value: main.duration_ms, unit: "ms", tone: "ok" });

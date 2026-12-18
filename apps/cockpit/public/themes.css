@@ -868,6 +868,9 @@ html[data-theme="v3"] .db-seg-btn.active { color: #090b0e; }
   border-right: 1px solid var(--border);
   max-width: 280px;
 }
+.db-data-table tbody tr {
+  contain: layout style;
+}
 .db-data-table tbody tr.selected td {
   background: var(--accent-soft);
 }
@@ -1118,6 +1121,16 @@ html[data-theme="v3"] .db-seg-btn.active { color: #090b0e; }
   .db-search { width: 130px; }
   .studio-tl-item { grid-template-columns: 1fr; gap: 6px; }
   .studio-dist-name { width: 105px; }
+}
+
+/* Performance: off-screen layout containment for large card/timeline lists */
+.studio-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+.studio-tl-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
 }
 
 /* ==================== 100x UX UPGRADES ==================== */

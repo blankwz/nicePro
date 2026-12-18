@@ -278,6 +278,8 @@ const DEFAULT_HAMSTER_DOCS: ProjectSchemaDocs = {
   ],
 };
 
+let projectsCache: { mtimeMs: number; size: number; data: ProjectProfile[] } | null = null;
+
 export function loadProjects(): ProjectProfile[] {
   if (!fs.existsSync(PROJECTS_FILE)) {
     const seed: ProjectProfile[] = [];
@@ -299,28 +301,48 @@ export function loadProjects(): ProjectProfile[] {
       });
     }
     writeJsonFile(PROJECTS_FILE, seed);
+    projectsCache = null;
     return seed;
   }
-  const list = readJsonFile<ProjectProfile[]>(PROJECTS_FILE, []);
-  // 自动为已有 hamster-nest 补全 schema_docs（如尚未填写）
-  let changed = false;
-  for (const p of list) {
-    if (p.id === "hamster-nest") {
-      if (!p.schema_docs) {
-        p.schema_docs = DEFAULT_HAMSTER_DOCS;
-        changed = true;
-      } else if (!p.schema_docs.views?.length) {
-        p.schema_docs.views = DEFAULT_HAMSTER_DOCS.views;
-        changed = true;
+  try {
+    const st = fs.statSync(PROJECTS_FILE);
+    if (projectsCache && projectsCache.mtimeMs === st.mtimeMs && projectsCache.size === st.size) {
+      return projectsCache.data;
+    }
+    const list = readJsonFile<ProjectProfile[]>(PROJECTS_FILE, []);
+    let changed = false;
+    for (const p of list) {
+      if (p.id === "hamster-nest") {
+        if (!p.schema_docs) {
+          p.schema_docs = DEFAULT_HAMSTER_DOCS;
+          changed = true;
+        } else if (!p.schema_docs.views?.length) {
+          p.schema_docs.views = DEFAULT_HAMSTER_DOCS.views;
+          changed = true;
+        }
       }
     }
+    if (changed) {
+      writeJsonFile(PROJECTS_FILE, list);
+      const st2 = fs.statSync(PROJECTS_FILE);
+      projectsCache = { mtimeMs: st2.mtimeMs, size: st2.size, data: list };
+    } else {
+      projectsCache = { mtimeMs: st.mtimeMs, size: st.size, data: list };
+    }
+    return list;
+  } catch {
+    return readJsonFile<ProjectProfile[]>(PROJECTS_FILE, []);
   }
-  if (changed) writeJsonFile(PROJECTS_FILE, list);
-  return list;
 }
 
 export function saveProjects(list: ProjectProfile[]): void {
   writeJsonFile(PROJECTS_FILE, list);
+  try {
+    const st = fs.statSync(PROJECTS_FILE);
+    projectsCache = { mtimeMs: st.mtimeMs, size: st.size, data: list };
+  } catch {
+    projectsCache = null;
+  }
 }
 
 export function getProjectById(id: string): ProjectProfile | undefined {

@@ -31,16 +31,18 @@ export function toast(msg) {
 }
 
 export function api(url, opts = {}) {
-  if ((opts.method || "GET").toUpperCase() !== "GET") return request(url, opts);
+  const isGet = (opts.method || "GET").toUpperCase() === "GET";
+  if (!isGet || opts.signal) return request(url, opts);
   if (pendingReads.has(url)) return pendingReads.get(url);
   const pending = request(url, opts).finally(() => pendingReads.delete(url));
   pendingReads.set(url, pending);
   return pending;
 }
 
-async function request(url, opts) {
-  const readTimeout = (opts.method || "GET").toUpperCase() === "GET" ? { signal: AbortSignal.timeout(25000) } : {};
-  const r = await fetch(url, { ...readTimeout, ...opts });
+async function request(url, opts = {}) {
+  const isGet = (opts.method || "GET").toUpperCase() === "GET";
+  const fetchOpts = !opts.signal && isGet ? { ...opts, signal: AbortSignal.timeout(25000) } : opts;
+  const r = await fetch(url, fetchOpts);
   const data = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
   if (!r.ok || data.ok === false) throw new Error(data.error || `HTTP ${r.status}`);
   return data;

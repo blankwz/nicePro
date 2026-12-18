@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 import {
   cfFetch,
   cfGraphQL,
@@ -20,6 +21,7 @@ import { PROJECT_ROOT } from "./store.js";
 import { registerVersionRoutes } from "./versions.js";
 import { clearInsightCache, invalidateR2Summaries, registerInsightRoutes } from "./insights.js";
 import { registerStudioRoutes } from "./studio.js";
+import { closeAllStudioPools, invalidateStudioCaches } from "./studio-engines.js";
 
 const app = new Hono();
 
@@ -42,7 +44,37 @@ app.use("/api/*", async (c, next) => {
       return c.json({ ok: false, error: "拒绝跨站写请求（Referer 非本机）" }, 403);
     }
   }
-  return next();
+  const t0 = performance.now();
+  await next();
+  const dur = Number((performance.now() - t0).toFixed(1));
+  const res = c.res;
+  if (!res) return;
+  const contentType = res.headers.get("content-type") || "";
+  const alreadyEncoded = res.headers.get("content-encoding");
+  const acceptEncoding = c.req.header("accept-encoding") || "";
+
+  // 仅对大于 1.5KB 的 JSON 响应启用轻量 gzip（流式 SSE 与大文件代理透传保持原样）
+  if (
+    !alreadyEncoded &&
+    acceptEncoding.includes("gzip") &&
+    contentType.includes("application/json")
+  ) {
+    const rawBuf = Buffer.from(await res.arrayBuffer());
+    const headers = new Headers(res.headers);
+    headers.set("Server-Timing", `app;dur=${dur}`);
+    if (rawBuf.byteLength > 1500) {
+      const zipped = gzipSync(rawBuf, { level: 6 });
+      headers.set("Content-Encoding", "gzip");
+      headers.set("Vary", "Accept-Encoding");
+      headers.set("Content-Length", String(zipped.byteLength));
+      c.res = new Response(zipped, { status: res.status, headers });
+    } else {
+      headers.set("Content-Length", String(rawBuf.byteLength));
+      c.res = new Response(rawBuf, { status: res.status, headers });
+    }
+  } else {
+    res.headers.set("Server-Timing", `app;dur=${dur}`);
+  }
 });
 
 app.onError((err, c) => {
@@ -67,6 +99,7 @@ app.get("/api/account", async (c) => {
 app.post("/api/account/refresh", async (c) => {
   clearCredsCache();
   clearInsightCache();
+  invalidateStudioCaches();
   const creds = await getCredentials(true);
   return c.json({
     ok: true,
@@ -242,10 +275,12 @@ export function startCockpitServer(options: { port?: number } = {}): Promise<{
       resolve({
         port: listenPort,
         url,
-        close: () =>
-          new Promise<void>((res, rej) => {
+        close: () => {
+          closeAllStudioPools();
+          return new Promise<void>((res, rej) => {
             server.close((e) => (e ? rej(e) : res()));
-          }),
+          });
+        },
       });
     });
   });
