@@ -11,6 +11,7 @@ import {
   loadSyncHistory,
   saveProjects,
 } from "./store.js";
+import { invalidateStudioCaches } from "./studio-engines.js";
 
 export function encodeR2Key(key: string): string {
   return key.split("/").map(encodeURIComponent).join("/");
@@ -155,10 +156,15 @@ export function registerSyncRoutes(app: Hono): void {
     const name = String(body.name || "").trim();
     if (!name) return c.json({ ok: false, error: "项目名称不能为空" }, 400);
     const list = loadProjects();
-    const id =
-      String(body.id || "").trim() ||
+    const explicitId = String(body.id || "").trim();
+    let id =
+      explicitId ||
       name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") ||
       `proj-${Date.now().toString(36)}`;
+    // 新建项目（未显式传 id）时若 slug 冲突，自动追加后缀，避免误覆盖已有项目
+    if (!explicitId && list.some((p) => p.id === id)) {
+      id = `${id}-${Date.now().toString(36).slice(-4)}`;
+    }
     const profile: ProjectProfile = {
       id,
       name,
@@ -197,6 +203,7 @@ export function registerSyncRoutes(app: Hono): void {
     }
     else list.push(profile);
     saveProjects(list);
+    invalidateStudioCaches(id);
     return c.json({ ok: true, project: profile });
   });
 
@@ -204,6 +211,7 @@ export function registerSyncRoutes(app: Hono): void {
     const id = c.req.param("id");
     const list = loadProjects().filter((p) => p.id !== id);
     saveProjects(list);
+    invalidateStudioCaches(id);
     return c.json({ ok: true });
   });
 

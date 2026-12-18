@@ -1779,12 +1779,14 @@ export async function loadStudioOverview(opts = {}) {
           <h2>统一管理你的多引擎数据库</h2>
           <p class="muted">支持本机 SQLite、PostgreSQL、远程 libSQL (sqld/Turso)、Cloudflare D1 与 nicePro 实时 API，在同一工作台浏览数据、表结构与跨库行数对比。</p>
           <div class="row-gap">
-            <button type="button" class="btn primary" id="btn-empty-scan-np">一键扫描 nicePro 工作区</button>
+            <button type="button" class="btn primary" id="btn-empty-new-proj">+ 新建项目</button>
+            <button type="button" class="btn" id="btn-empty-scan-np" title="扫描本地 nicePro 仓库的 applications/*/src/ 与 deploy/*/nicepro.deploy.json，自动识别按 nicePro 框架编写的业务应用">扫描本地 nicePro 目录</button>
             <button type="button" class="btn" id="btn-empty-start-tour">查看 6 步使用向导</button>
           </div>
         </div>
       </div>`;
-    $("#studio-canvas").querySelector("#btn-empty-scan-np")?.addEventListener("click", connectNicePro);
+    $("#studio-canvas").querySelector("#btn-empty-new-proj")?.addEventListener("click", () => openNewProjectModal("create"));
+    $("#studio-canvas").querySelector("#btn-empty-scan-np")?.addEventListener("click", () => openNewProjectModal("scan"));
     $("#studio-canvas").querySelector("#btn-empty-start-tour")?.addEventListener("click", () => startTour(0));
     return;
   }
@@ -1943,10 +1945,11 @@ function buildCmdKItems(query) {
     });
   }
   items.push(
+    { group: "快捷操作", title: "新建项目（可同时挂载首个数据库）", sub: "创建项目并配置 SQLite / PG / libSQL / D1", badge: "New", run: () => openNewProjectModal("create") },
     { group: "快捷操作", title: "打开分步使用向导（6 步）", sub: "手把手演示选项目、切库、看表、SQL 与对比", badge: "Guide", run: () => startTour(0) },
     { group: "快捷操作", title: "挂载新数据库 (SQLite / PG / libSQL / D1)", sub: "通过 SecretRef 安全挂载", badge: "+", run: () => $("#btn-studio-add-source")?.click() },
     { group: "快捷操作", title: "导出当前结果为 CSV", sub: "UTF-8 带 BOM，Excel 直接打开", badge: "CSV", run: () => exportCurrentRows("csv") },
-    { group: "快捷操作", title: "扫描 nicePro 工作区", sub: "自动发现 applications/* 与 deploy/*", badge: "Scan", run: () => connectNicePro() },
+    { group: "快捷操作", title: "扫描本地 nicePro 目录（查看识别规则）", sub: "扫描仓库 applications/*/src/ 与 deploy/*/nicepro.deploy.json", badge: "Scan", run: () => openNewProjectModal("scan") },
     { group: "主题切换", title: "切换至「暗夜」主题", sub: "Obsidian Dark (Alt+1)", badge: "V1", run: () => document.querySelector('[data-theme-set="v1"]')?.click() },
     { group: "主题切换", title: "切换至「明快」主题", sub: "Daylight Studio (Alt+2)", badge: "V2", run: () => document.querySelector('[data-theme-set="v2"]')?.click() },
     { group: "主题切换", title: "切换至「遥测」主题", sub: "Tactical HUD (Alt+3)", badge: "V3", run: () => document.querySelector('[data-theme-set="v3"]')?.click() }
@@ -2145,31 +2148,232 @@ function closeTopMenus() {
   document.querySelectorAll("details.more-menu[open]").forEach((d) => { d.open = false; });
 }
 
+/* ==================== QUICK NEW PROJECT & WORKSPACE SCAN MODAL ==================== */
+
+let npModalDbPreset = "none";
+
+function switchNewProjectModalTab(tab) {
+  document.querySelectorAll("[data-np-modal-tab]").forEach((btn) => {
+    const active = btn.dataset.npModalTab === tab;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  const createPane = $("#np-modal-pane-create");
+  const scanPane = $("#np-modal-pane-scan");
+  const createFoot = $("#np-modal-foot-create");
+  const scanFoot = $("#np-modal-foot-scan");
+  if (createPane) createPane.hidden = tab !== "create";
+  if (scanPane) scanPane.hidden = tab !== "scan";
+  if (createFoot) createFoot.hidden = tab !== "create";
+  if (scanFoot) scanFoot.hidden = tab !== "scan";
+  if (tab === "scan") {
+    previewNiceProWorkspaceDir($("#np-scan-dir")?.value?.trim() || "");
+  } else {
+    requestAnimationFrame(() => $("#np-proj-name")?.focus());
+  }
+}
+
+function applyNpModalDbPreset(preset) {
+  npModalDbPreset = preset;
+  document.querySelectorAll("[data-np-db-preset]").forEach((btn) => {
+    const active = btn.dataset.npDbPreset === preset;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  const wrap = $("#np-db-fields-wrap");
+  if (wrap) wrap.hidden = preset === "none";
+  document.querySelectorAll("[data-np-db-field]").forEach((el) => {
+    el.hidden = el.dataset.npDbField !== preset;
+  });
+}
+
+async function previewNiceProWorkspaceDir(repoDir = "") {
+  const box = $("#np-scan-preview-box");
+  const input = $("#np-scan-dir");
+  if (!box) return;
+  box.innerHTML = `<span class="muted">正在检测目录结构…</span>`;
+  try {
+    const qs = repoDir ? `?repo_dir=${encodeURIComponent(repoDir)}` : "";
+    const info = await api(`/api/projects/nicepro-workspace-info${qs}`);
+    if (input && !input.value.trim()) input.value = info.default_repo_dir || "";
+    if (!info.exists) {
+      box.innerHTML = `<span style="color:var(--warn)">未在该目录下找到 <code>applications/</code> 文件夹</span><div class="muted" style="margin-top:4px">请确认填写的是 nicePro 仓库根目录（包含 <code>applications/</code> 和 <code>deploy/</code>），或改用「手动新建项目」。</div>`;
+      return;
+    }
+    const apps = info.detected_apps || [];
+    if (!apps.length) {
+      box.innerHTML = `<span style="color:var(--warn)">已找到 <code>applications/</code>，但其中没有包含 <code>src/index.ts</code> 或 <code>src/schema.ts</code> 的 nicePro 应用包。</span>`;
+      return;
+    }
+    const chips = apps
+      .map(
+        (a) =>
+          `<span class="np-scan-chip"><strong class="mono">${esc(a.app_id)}</strong><span class="muted">${a.tables} 张表${a.active_engine ? ` · ${esc(a.active_engine.toUpperCase())}` : ""}</span></span>`
+      )
+      .join("");
+    box.innerHTML = `<div>已检测到 <strong>${apps.length} 个 nicePro 应用包</strong>（目录：<code>${esc(info.apps_dir)}</code>）：</div><div class="np-scan-chips">${chips}</div>`;
+  } catch (err) {
+    box.innerHTML = `<span style="color:var(--err)">检测失败：${esc(err.message)}</span>`;
+  }
+}
+
+function openNewProjectModal(initialTab = "create") {
+  closeTopMenus();
+  const overlay = $("#new-project-modal");
+  if (!overlay) return;
+  overlay.hidden = false;
+  const errEl = $("#np-proj-error");
+  if (errEl) errEl.hidden = true;
+  applyNpModalDbPreset("none");
+  switchNewProjectModalTab(initialTab);
+}
+
+function closeNewProjectModal() {
+  const overlay = $("#new-project-modal");
+  if (overlay) overlay.hidden = true;
+}
+
+async function submitQuickNewProject() {
+  const name = ($("#np-proj-name")?.value || "").trim();
+  const description = ($("#np-proj-desc")?.value || "").trim();
+  const errEl = $("#np-proj-error");
+  if (errEl) errEl.hidden = true;
+
+  if (!name) {
+    if (errEl) {
+      errEl.textContent = "请先填写项目名称";
+      errEl.hidden = false;
+    }
+    $("#np-proj-name")?.focus();
+    return;
+  }
+
+  let dbPayload = null;
+  if (npModalDbPreset !== "none") {
+    const label = ($("#np-db-label")?.value || "").trim();
+    dbPayload = { provider: npModalDbPreset, label, connection: {}, secret_refs: {} };
+    if (npModalDbPreset === "sqlite") {
+      dbPayload.connection.filePath = ($("#np-db-sqlite-path")?.value || "").trim();
+    } else if (npModalDbPreset === "postgres") {
+      dbPayload.connection.sslMode = $("#np-db-pg-ssl")?.value || "disable";
+      dbPayload.secret_refs.connectionString = ($("#np-db-pg-dsn-ref")?.value || "").trim();
+    } else if (npModalDbPreset === "libsql") {
+      dbPayload.connection.url = ($("#np-db-libsql-url")?.value || "").trim();
+      const tok = ($("#np-db-libsql-token-ref")?.value || "").trim();
+      if (tok) dbPayload.secret_refs.authToken = tok;
+    } else if (npModalDbPreset === "d1") {
+      dbPayload.transport = "d1-rest";
+      dbPayload.connection.accountId = ($("#np-db-d1-account")?.value || "").trim();
+      dbPayload.connection.databaseId = ($("#np-db-d1-dbid")?.value || "").trim();
+      dbPayload.secret_refs.apiToken = ($("#np-db-d1-token-ref")?.value || "").trim();
+    }
+  }
+
+  const btn = $("#btn-np-create-submit");
+  if (btn) btn.disabled = true;
+  try {
+    const created = await api("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, description }),
+    });
+    const proj = created.project;
+
+    if (dbPayload && proj?.id) {
+      try {
+        await api(`/api/projects/${encodeURIComponent(proj.id)}/sources`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(dbPayload),
+        });
+      } catch (dbErr) {
+        // 项目已建，但首个数据库参数校验未通过：回滚删除空项目，保留弹窗让用户改参数
+        await api(`/api/projects/${encodeURIComponent(proj.id)}`, { method: "DELETE" }).catch(() => {});
+        throw dbErr;
+      }
+    }
+
+    $("#np-proj-name").value = "";
+    $("#np-proj-desc").value = "";
+    $("#np-db-label").value = "";
+    closeNewProjectModal();
+    clearClientQueryCache();
+    await loadProjects();
+    const fresh = state.projects.find((x) => x.id === proj.id) || proj;
+    if (fresh) activateProject(fresh, false);
+    switchTab("studio");
+    await loadStudioOverview();
+    toast(`已创建项目「${fresh.name}」`);
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = err.message;
+      errEl.hidden = false;
+    } else {
+      toast(`创建失败：${err.message}`);
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 /* ==================== EVENT BINDINGS ==================== */
 
-async function connectNicePro() {
+async function connectNicePro(repoDir = "") {
   closeTopMenus();
-  toast("正在扫描 nicePro 工作区…");
+  toast("正在扫描 nicePro 目录…");
   try {
     const res = await api("/api/projects/connect-nicepro", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
+      body: JSON.stringify(repoDir ? { repo_dir: repoDir } : {}),
     });
+    closeNewProjectModal();
     clearClientQueryCache();
     await loadProjects();
     const target = res.projects?.find((x) => x.local_sqlite_path || x.d1_id) || res.projects?.[0];
     if (target) activateProject(target, false);
     switchTab("studio");
     await loadStudioOverview();
-    toast(`已接入 ${res.count} 个 nicePro 应用包`);
+    toast(`已导入 ${res.count} 个 nicePro 应用包`);
   } catch (err) {
-    toast(`接入失败：${err.message}`);
+    toast(`扫描导入失败：${err.message}`);
   }
 }
 
-$("#btn-connect-nicepro")?.addEventListener("click", connectNicePro);
-$("#btn-studio-connect-np")?.addEventListener("click", connectNicePro);
+$("#btn-quick-new-project")?.addEventListener("click", () => openNewProjectModal("create"));
+$("#btn-close-new-project")?.addEventListener("click", closeNewProjectModal);
+$("#btn-np-create-cancel")?.addEventListener("click", closeNewProjectModal);
+$("#btn-np-scan-cancel")?.addEventListener("click", closeNewProjectModal);
+$("#new-project-modal")?.addEventListener("click", (e) => {
+  if (e.target === $("#new-project-modal")) closeNewProjectModal();
+});
+document.querySelectorAll("[data-np-modal-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => switchNewProjectModalTab(btn.dataset.npModalTab));
+});
+document.querySelectorAll("[data-np-db-preset]").forEach((btn) => {
+  btn.addEventListener("click", () => applyNpModalDbPreset(btn.dataset.npDbPreset));
+});
+$("#btn-np-create-submit")?.addEventListener("click", submitQuickNewProject);
+$("#np-proj-name")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") submitQuickNewProject();
+});
+$("#btn-np-goto-full-mgr")?.addEventListener("click", () => {
+  closeNewProjectModal();
+  switchTab("projects");
+  $("#btn-new-proj")?.click();
+});
+$("#btn-np-scan-preview")?.addEventListener("click", () => {
+  previewNiceProWorkspaceDir($("#np-scan-dir")?.value?.trim() || "");
+});
+$("#np-scan-dir")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") previewNiceProWorkspaceDir($("#np-scan-dir")?.value?.trim() || "");
+});
+$("#btn-np-scan-import")?.addEventListener("click", () => {
+  connectNicePro($("#np-scan-dir")?.value?.trim() || "");
+});
+
+$("#btn-connect-nicepro")?.addEventListener("click", () => openNewProjectModal("scan"));
+$("#btn-studio-connect-np")?.addEventListener("click", () => openNewProjectModal("scan"));
 $("#btn-studio-inspect-source")?.addEventListener("click", () => inspectCurrentSource(true, true));
 $("#btn-studio-compare")?.addEventListener("click", () => {
   if (studioState.workMode === "compare") {
@@ -2375,6 +2579,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape") {
+    if (!$("#new-project-modal")?.hidden) { closeNewProjectModal(); return; }
     if (!$("#cmdk-overlay")?.hidden) { closeCmdK(); return; }
     if (!$("#studio-add-source-card")?.hidden) { $("#studio-add-source-card").hidden = true; return; }
     if (!$("#studio-inspector")?.hidden) { $("#btn-studio-close-inspector")?.click(); return; }

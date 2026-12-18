@@ -6,17 +6,17 @@ const TOUR_STORAGE_KEY = "nicepro-studio-tour-v1-done";
 const STEPS = [
   {
     id: "project",
-    shortTitle: "选择或扫描项目",
-    title: "第一步：选择或接入你的项目",
-    desc: "左上角下拉框用于切换当前项目。首次打开或新增了 nicePro 应用包时，点击下方按钮即可一键扫描本机仓库里的全部应用、表结构与数据库配置。",
-    selectors: [".proj-pill", ".brand-group"],
+    shortTitle: "选择或新建项目",
+    title: "第一步：切换、新建或扫描接入项目",
+    desc: "左上角下拉框用于切换当前项目，紧挨着的「+」按钮可一步新建项目并挂载首个数据库，也可以切到「扫描本地 nicePro 目录」查看识别规则并批量导入 nicePro 应用包。",
+    selectors: [".brand-group", ".proj-pill"],
     placement: "bottom",
-    tips: ["支持同时管理多个 nicePro 应用与 Cloudflare 项目", "切换项目后，左侧数据库与右侧数据自动联动"],
-    tryLabel: "立即扫描 nicePro 工作区",
-    tryNote: "自动发现 applications/* 与 deploy/*",
+    tips: ["普通数据库项目直接点「+」手动创建并挂载 SQLite / PG / libSQL / D1", "按 nicePro 框架开发的本地仓库可扫描 applications/*/src/ 与 deploy/* 自动导入"],
+    tryLabel: "打开「+ 新增项目」弹窗",
+    tryNote: "支持手动新建或扫描本地 nicePro 目录",
     tryAction: () => {
       closeTour(false);
-      $("#btn-studio-connect-np")?.click();
+      $("#btn-quick-new-project")?.click();
     },
   },
   {

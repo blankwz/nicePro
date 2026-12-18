@@ -37,6 +37,7 @@
           <span class="context-dot" aria-hidden="true"></span>
           <select id="global-proj-select" aria-label="当前项目" title="切换当前项目"><option value="">正在加载项目…</option></select>
         </div>
+        <button type="button" id="btn-quick-new-project" class="proj-add-btn" title="新建项目，或扫描本地 nicePro 目录导入" aria-label="新建项目">+</button>
         <span id="studio-np-status" class="badge gray" hidden></span>
       </div>
 
@@ -62,7 +63,10 @@
           <div class="more-popover">
             <div class="more-group-label">工作区</div>
             <button type="button" class="more-item" id="btn-tour-menu">打开分步使用向导（6 步）</button>
-            <button type="button" class="more-item" id="btn-studio-connect-np">扫描 nicePro 工作区</button>
+            <button type="button" class="more-item more-item-with-tip" id="btn-studio-connect-np" title="nicePro 应用包 = 按 nicePro 通用数据框架编写的业务模块。将扫描指定仓库的 applications/*/src/ 与 deploy/*/nicepro.deploy.json，点击可查看识别规则并自选目录。">
+              <span>扫描本地 nicePro 目录…</span>
+              <span class="np-tip-badge" aria-hidden="true">?</span>
+            </button>
             <button type="button" class="more-item" id="btn-open-projects-mgr">项目管理与架构总览</button>
             <button type="button" class="more-item" id="btn-studio-patrol">执行健康巡检</button>
             <a class="more-item" id="studio-nicepro-link" target="_blank" rel="noopener noreferrer" hidden>打开 nicePro /console ↗</a>
@@ -370,7 +374,7 @@
         </div>
 
         <div class="card projects-section">
-          <div class="card-head"><div><h2>已接入项目 <span id="projects-total" class="heading-count">0</span></h2><p class="section-description">切换项目后，数据库工作台与云端运维面板自动联动。</p></div><div class="row-gap"><button id="btn-connect-nicepro" class="btn blue">扫描 nicePro 工作区</button><button id="btn-project-import" class="btn">导入 AI JSON</button><button id="btn-new-proj" class="btn primary">+ 手动新建项目</button></div></div>
+          <div class="card-head"><div><h2>已接入项目 <span id="projects-total" class="heading-count">0</span></h2><p class="section-description">切换项目后，数据库工作台与云端运维面板自动联动。</p></div><div class="row-gap"><span class="np-tip-wrap"><button id="btn-connect-nicepro" class="btn blue" title="扫描本地 nicePro 仓库的 applications/*/src/ 与 deploy/*/nicepro.deploy.json，自动识别按 nicePro 框架编写的业务应用及其四库配置">扫描 nicePro 目录 <span class="np-tip-badge" aria-hidden="true">?</span></button><span class="np-tip-pop" role="tooltip"><strong>什么是 nicePro 应用包？</strong><br>按 nicePro 数据框架编写的业务模块（支持 SQLite/PG/libSQL/D1 四库切换）。会扫描仓库内 <code>applications/*/src/</code>（含 index.ts 或 schema.ts）与 <code>deploy/*/nicepro.deploy.json</code>。</span></span><button id="btn-project-import" class="btn">导入 AI JSON</button><button id="btn-new-proj" class="btn primary">+ 手动新建项目</button></div></div>
           <div id="projects-grid" class="proj-grid" aria-live="polite"><div class="empty-state">正在加载项目…</div></div>
         </div>
 
@@ -597,6 +601,148 @@
     <span><span class="local-dot" aria-hidden="true"></span>本地工作台 <code id="local-address">127.0.0.1</code></span>
     <span>Cloudflare OAuth · 过期自动续期</span>
   </footer>
+
+  <!-- 快捷新建项目 / 扫描本地 nicePro 目录弹窗 -->
+  <div id="new-project-modal" class="cmdk-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="np-modal-title">
+    <div class="np-modal-dialog">
+      <div class="np-modal-head">
+        <div>
+          <h2 id="np-modal-title">新增项目</h2>
+          <p class="muted">手动创建一个多库项目，或扫描本地 nicePro 仓库自动导入</p>
+        </div>
+        <button type="button" id="btn-close-new-project" class="icon-btn" title="关闭 (Esc)" aria-label="关闭">×</button>
+      </div>
+
+      <div class="np-modal-tabs" role="tablist" aria-label="新增项目方式">
+        <button type="button" class="np-modal-tab active" data-np-modal-tab="create" role="tab" aria-selected="true">手动新建项目</button>
+        <button type="button" class="np-modal-tab" data-np-modal-tab="scan" role="tab" aria-selected="false">
+          扫描本地 nicePro 目录
+          <span class="np-tip-badge" title="自动识别 applications/*/src/ 与 deploy/*/nicepro.deploy.json">?</span>
+        </button>
+      </div>
+
+      <!-- Tab 1: 手动新建项目 -->
+      <div id="np-modal-pane-create" class="np-modal-body">
+        <div class="np-form-grid">
+          <label class="np-field">
+            <span class="np-field-label">项目名称 <em class="np-req">*</em></span>
+            <input id="np-proj-name" class="input" placeholder="如：订单后台 / 个人知识库" autocomplete="off" />
+          </label>
+          <label class="np-field">
+            <span class="np-field-label">一句话简介 <span class="np-opt">可选</span></span>
+            <input id="np-proj-desc" class="input" placeholder="说明这个项目存什么业务数据" autocomplete="off" />
+          </label>
+        </div>
+
+        <div class="np-modal-section">
+          <div class="np-modal-sec-head">
+            <strong>挂载首个数据库 <span class="np-opt">可选，创建后也可在左侧 + 添加</span></strong>
+            <span class="np-sec-hint">密钥仅存 <code>env:变量名</code></span>
+          </div>
+          <div class="np-engine-picker" role="tablist" aria-label="首个数据库类型">
+            <button type="button" class="np-eng-opt active" data-np-db-preset="none">
+              <span class="np-eng-dot none" aria-hidden="true"></span>
+              <span>暂不挂载</span>
+            </button>
+            <button type="button" class="np-eng-opt" data-np-db-preset="sqlite">
+              <span class="db-eng-dot" data-engine="sqlite" aria-hidden="true"></span>
+              <span>SQLite</span>
+            </button>
+            <button type="button" class="np-eng-opt" data-np-db-preset="postgres">
+              <span class="db-eng-dot" data-engine="postgres" aria-hidden="true"></span>
+              <span>PostgreSQL</span>
+            </button>
+            <button type="button" class="np-eng-opt" data-np-db-preset="libsql">
+              <span class="db-eng-dot" data-engine="libsql" aria-hidden="true"></span>
+              <span>libSQL</span>
+            </button>
+            <button type="button" class="np-eng-opt" data-np-db-preset="d1">
+              <span class="db-eng-dot" data-engine="d1" aria-hidden="true"></span>
+              <span>D1 REST</span>
+            </button>
+          </div>
+          <div id="np-db-fields-wrap" class="np-form-grid np-db-subgrid" hidden>
+            <label class="np-field">
+              <span class="np-field-label">数据库显示名</span>
+              <input id="np-db-label" class="input" placeholder="如：本地主库 / 生产 PG" />
+            </label>
+            <label class="np-field" data-np-db-field="sqlite">
+              <span class="np-field-label">SQLite 文件路径</span>
+              <input id="np-db-sqlite-path" class="input mono" placeholder="G:\...\data\app.sqlite" />
+            </label>
+            <label class="np-field" data-np-db-field="postgres" hidden>
+              <span class="np-field-label">连接串环境变量引用</span>
+              <input id="np-db-pg-dsn-ref" class="input mono" placeholder="env:NICEPRO_PG_DSN" />
+            </label>
+            <label class="np-field" data-np-db-field="postgres" hidden>
+              <span class="np-field-label">SSL 模式</span>
+              <select id="np-db-pg-ssl" class="input"><option value="disable">disable</option><option value="require">require</option><option value="verify-full">verify-full</option></select>
+            </label>
+            <label class="np-field" data-np-db-field="libsql" hidden>
+              <span class="np-field-label">远程 libSQL URL</span>
+              <input id="np-db-libsql-url" class="input mono" placeholder="http://127.0.0.1:18080" />
+            </label>
+            <label class="np-field" data-np-db-field="libsql" hidden>
+              <span class="np-field-label">Token 引用 <span class="np-opt">可选</span></span>
+              <input id="np-db-libsql-token-ref" class="input mono" placeholder="env:NICEPRO_LIBSQL_TOKEN" />
+            </label>
+            <label class="np-field" data-np-db-field="d1" hidden>
+              <span class="np-field-label">Cloudflare Account ID</span>
+              <input id="np-db-d1-account" class="input mono" placeholder="Account ID" />
+            </label>
+            <label class="np-field" data-np-db-field="d1" hidden>
+              <span class="np-field-label">D1 Database UUID</span>
+              <input id="np-db-d1-dbid" class="input mono" placeholder="D1 UUID" />
+            </label>
+            <label class="np-field" data-np-db-field="d1" hidden>
+              <span class="np-field-label">API Token 引用</span>
+              <input id="np-db-d1-token-ref" class="input mono" placeholder="env:NICEPRO_CF_API_TOKEN" />
+            </label>
+          </div>
+        </div>
+
+        <div id="np-proj-error" class="studio-err-line" hidden></div>
+      </div>
+
+      <div id="np-modal-foot-create" class="np-modal-foot">
+        <button type="button" id="btn-np-goto-full-mgr" class="tour-link-btn">需要绑定 Worker / R2 或 AI JSON？完整项目管理 →</button>
+        <div class="row-gap">
+          <button type="button" id="btn-np-create-cancel" class="btn">取消</button>
+          <button type="button" id="btn-np-create-submit" class="btn primary">创建并进入</button>
+        </div>
+      </div>
+
+      <!-- Tab 2: 扫描本地 nicePro 目录 -->
+      <div id="np-modal-pane-scan" class="np-modal-body" hidden>
+        <div class="np-explainer-box">
+          <div class="np-explainer-title">什么是「nicePro 应用包」？怎么识别的？</div>
+          <div class="np-explainer-rows">
+            <div class="np-exp-row"><span class="np-exp-tag">定义</span><span>按 nicePro 数据框架编写的业务模块（如 <code>hamsternest</code>、<code>inventory</code>），一套代码支持 SQLite / PG / libSQL / D1 四库切换。</span></div>
+            <div class="np-exp-row"><span class="np-exp-tag">目录</span><span>扫描下方仓库根目录里的 <code>applications/&lt;应用名&gt;/</code> 与 <code>deploy/&lt;应用名&gt;/</code>。</span></div>
+            <div class="np-exp-row"><span class="np-exp-tag">规则</span><span><code>applications/*/src/</code> 下存在非空 <code>index.ts</code> 或 <code>schema.ts</code> 即识别为应用包，自动提取建表、列表路由与 <code>console-state.json</code> 连接档案。</span></div>
+          </div>
+        </div>
+
+        <div class="np-scan-path-row">
+          <label class="np-field" style="flex:1">
+            <span class="np-field-label">本地 nicePro 仓库根目录</span>
+            <input id="np-scan-dir" class="input mono" placeholder="G:\AICODE\202611_nicePro" />
+          </label>
+          <button type="button" id="btn-np-scan-preview" class="btn np-scan-check-btn">检测目录</button>
+        </div>
+
+        <div id="np-scan-preview-box" class="np-scan-preview muted">正在检测默认仓库目录…</div>
+      </div>
+
+      <div id="np-modal-foot-scan" class="np-modal-foot" hidden>
+        <span class="muted" style="font-size:11.5px">普通项目请切回「手动新建项目」直接挂载数据库</span>
+        <div class="row-gap">
+          <button type="button" id="btn-np-scan-cancel" class="btn">取消</button>
+          <button type="button" id="btn-np-scan-import" class="btn primary">导入全部发现的应用</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Ctrl+K 全局命令面板 -->
   <div id="cmdk-overlay" class="cmdk-overlay" hidden role="dialog" aria-modal="true" aria-label="快速命令与跳转">

@@ -421,6 +421,49 @@ async function probeNiceProHealth(baseUrl: string): Promise<{
 }
 
 export function registerStudioRoutes(app: Hono): void {
+  /* ---- 返回默认 nicePro 工作区路径、识别规则与可发现应用预览 ---- */
+  app.get("/api/projects/nicepro-workspace-info", (c) => {
+    const defaultRepoDir = path.resolve(PROJECT_ROOT, "..", "..");
+    const requested = (c.req.query("repo_dir") || "").trim();
+    const repoDir = path.resolve(requested || defaultRepoDir);
+    const appsDir = path.join(repoDir, "applications");
+    const deployDir = path.join(repoDir, "deploy");
+    const exists = fs.existsSync(appsDir);
+    let detectedApps: Array<{
+      app_id: string;
+      dir_name: string;
+      tables: number;
+      routes: number;
+      has_deploy_config: boolean;
+      has_local_sqlite: boolean;
+      active_engine: string | null;
+    }> = [];
+    if (exists) {
+      try {
+        detectedApps = discoverNiceProWorkspace(repoDir).map((a) => ({
+          app_id: a.appId,
+          dir_name: a.dirName,
+          tables: a.tables.length,
+          routes: a.listRoutes.length,
+          has_deploy_config: Boolean(a.deployConfigPath),
+          has_local_sqlite: Boolean(a.localSqlitePath),
+          active_engine: a.activeEngine || null,
+        }));
+      } catch {
+        detectedApps = [];
+      }
+    }
+    return c.json({
+      ok: true,
+      default_repo_dir: defaultRepoDir,
+      repo_dir: repoDir,
+      apps_dir: appsDir,
+      deploy_dir: deployDir,
+      exists,
+      detected_apps: detectedApps,
+    });
+  });
+
   /* ---- 一键自动发现并接入 nicePro 工作区下全部应用包 ---- */
   app.post("/api/projects/connect-nicepro", async (c) => {
     const body = await c.req
