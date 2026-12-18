@@ -441,6 +441,96 @@ describe("apps/cockpit multi-DB visualization & studio API", () => {
     expect(cmpAfter.tables.find((t: any) => t.name === "prompts").consistent).toBe(true);
     expect(cmpAfter.tables.find((t: any) => t.name === "extra_tags").consistent).toBe(true);
 
+    // 8c. Safe row insert / update / delete with dry_run SQL preview, redaction protection, composite PK & HTTP rejection
+    const badHttpWrite = await app.request("/api/projects/prompts-vault/studio/row/insert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_id: "nicepro_http", table: "prompts", values: { id: "x", title: "x" } }),
+    });
+    expect(badHttpWrite.status).toBe(400);
+
+    const insPreview = await app.request("/api/projects/prompts-vault/studio/row/insert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: "profile:sqlite-main",
+        table: "prompts",
+        values: { id: "p4", title: "Created via Studio", status: "active", encrypted_secrets: "RAW_P4", payload: "{}" },
+        dry_run: true,
+      }),
+    });
+    expect(insPreview.status).toBe(200);
+    const insPreviewJson = (await insPreview.json()) as any;
+    expect(insPreviewJson.dry_run).toBe(true);
+    expect(insPreviewJson.sql).toContain('INSERT INTO "prompts"');
+
+    const insExec = await app.request("/api/projects/prompts-vault/studio/row/insert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: "profile:sqlite-main",
+        table: "prompts",
+        values: { id: "p4", title: "Created via Studio", status: "active", encrypted_secrets: "RAW_P4", payload: "{}" },
+      }),
+    });
+    expect(insExec.status).toBe(200);
+    expect(((await insExec.json()) as any).affected_rows).toBe(1);
+
+    // Update title while sending "[已脱敏]" on encrypted_secrets: MUST preserve original RAW_P4!
+    const updExec = await app.request("/api/projects/prompts-vault/studio/row/update", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: "profile:sqlite-main",
+        table: "prompts",
+        pk: { id: "p4" },
+        changes: { title: "Updated via Studio", encrypted_secrets: "[已脱敏]" },
+      }),
+    });
+    expect(updExec.status).toBe(200);
+    expect(((await updExec.json()) as any).affected_rows).toBe(1);
+
+    const checkMutDb = new DatabaseSync(dbMainPath, { readOnly: true });
+    try {
+      const p4 = checkMutDb.prepare("SELECT title, encrypted_secrets FROM prompts WHERE id = 'p4'").get() as {
+        title: string;
+        encrypted_secrets: string;
+      };
+      expect(p4.title).toBe("Updated via Studio");
+      expect(p4.encrypted_secrets).toBe("RAW_P4");
+    } finally {
+      checkMutDb.close();
+    }
+
+    // Delete without confirm must fail (400); with confirm succeeds on both single PK and composite PK
+    const badDel = await app.request("/api/projects/prompts-vault/studio/row/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_id: "profile:sqlite-main", table: "prompts", pk: { id: "p4" } }),
+    });
+    expect(badDel.status).toBe(400);
+
+    const delOk = await app.request("/api/projects/prompts-vault/studio/row/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_id: "profile:sqlite-main", table: "prompts", pk: { id: "p4" }, confirm: true }),
+    });
+    expect(delOk.status).toBe(200);
+    expect(((await delOk.json()) as any).affected_rows).toBe(1);
+
+    const delComposite = await app.request("/api/projects/prompts-vault/studio/row/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: "profile:sqlite-main",
+        table: "extra_tags",
+        pk: { item_id: "p3", tag: "replica" },
+        confirm: true,
+      }),
+    });
+    expect(delComposite.status).toBe(200);
+    expect(((await delComposite.json()) as any).affected_rows).toBe(1);
+
     // 9. Query nicePro HTTP view with redaction
     const httpRes = await app.request("/api/projects/prompts-vault/studio/query", {
       method: "POST",

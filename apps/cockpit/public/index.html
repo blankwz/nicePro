@@ -187,6 +187,8 @@
             </div>
 
             <div class="db-toolbar-right">
+              <button type="button" id="btn-studio-edit-lock" class="btn sm db-lock-btn" hidden title="默认只读保护，点击解锁当前表的安全行编辑（支持 SQL 预览确认）">🔒 只读</button>
+              <button type="button" id="btn-studio-add-row" class="btn sm primary" hidden title="向当前表新增一条记录（支持 SQL 预览确认）">+ 新增行</button>
               <div class="db-seg db-view-seg" id="studio-view-style-group" role="group" aria-label="数据展示形式">
                 <button type="button" class="db-seg-btn active" data-studio-layout="table" title="数据表格">表</button>
                 <button type="button" class="db-seg-btn" data-studio-layout="cards" title="卡片视图">卡</button>
@@ -285,12 +287,36 @@
                   <button type="button" id="btn-studio-close-inspector" class="icon-btn" title="关闭 (Esc)" aria-label="关闭">×</button>
                 </div>
               </div>
-              <div class="db-seg" style="margin-bottom:10px" role="tablist">
-                <button type="button" class="db-seg-btn active" data-inspector-mode="fields">字段</button>
-                <button type="button" class="db-seg-btn" data-inspector-mode="json">JSON</button>
+              <div class="db-inspector-subbar">
+                <div class="db-seg" role="tablist">
+                  <button type="button" class="db-seg-btn active" data-inspector-mode="fields">字段</button>
+                  <button type="button" class="db-seg-btn" data-inspector-mode="json">JSON</button>
+                </div>
+                <button type="button" id="btn-inspector-toggle-lock" class="btn sm db-lock-btn" hidden title="切换只读锁">🔒 解锁编辑</button>
               </div>
               <div id="studio-inspector-fields" class="studio-inspector-fields"></div>
               <pre id="studio-inspector-json" class="preview-box" hidden></pre>
+              <div id="studio-inspector-edit-bar" class="db-inspector-edit-bar" hidden>
+                <div id="studio-mut-preview" class="db-mut-preview" hidden>
+                  <div class="db-mut-preview-head">
+                    <strong id="studio-mut-preview-title">即将执行的参数化 SQL</strong>
+                    <span id="studio-mut-preview-meta" class="muted mono"></span>
+                  </div>
+                  <pre id="studio-mut-preview-sql" class="mono"></pre>
+                  <div class="row-gap" style="justify-content:flex-end;margin-top:8px">
+                    <button type="button" id="btn-mut-cancel-preview" class="btn sm">取消</button>
+                    <button type="button" id="btn-mut-confirm" class="btn sm primary">确认执行</button>
+                  </div>
+                </div>
+                <div id="studio-mut-err" class="studio-err-line" hidden></div>
+                <div id="studio-mut-actions" class="row-gap" style="justify-content:space-between">
+                  <button type="button" id="btn-mut-delete" class="btn sm danger">删除此行</button>
+                  <div class="row-gap">
+                    <button type="button" id="btn-mut-reset" class="btn sm">重置</button>
+                    <button type="button" id="btn-mut-save" class="btn sm primary" disabled>预览并保存</button>
+                  </div>
+                </div>
+              </div>
             </aside>
           </div>
 

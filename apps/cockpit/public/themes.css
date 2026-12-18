@@ -1710,6 +1710,112 @@ html[data-theme="v3"] .db-seg-btn.active { color: #090b0e; }
   .mig-mode-grid { grid-template-columns: 1fr; }
 }
 
+/* Read-Only Lock & Safe Row Editor inside Inspector */
+.db-lock-btn {
+  gap: 5px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.db-lock-btn.unlocked {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-weight: 600;
+}
+.db-inspector-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.studio-field-edit-input {
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px 9px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  box-sizing: border-box;
+  font-family: var(--mono);
+}
+.studio-field-edit-input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.studio-field-edit-input:disabled {
+  opacity: 0.65;
+  background: var(--surface-2);
+  cursor: not-allowed;
+}
+.studio-field-edit-ta {
+  min-height: 68px;
+  resize: vertical;
+  line-height: 1.55;
+}
+.studio-field-item.dirty {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-border);
+}
+.studio-field-null-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font: 500 10px/1.4 var(--mono);
+  cursor: pointer;
+}
+.studio-field-null-btn.active {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.db-inspector-edit-bar {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.db-mut-preview {
+  padding: 10px;
+  border-radius: 7px;
+  border: 1px solid var(--accent-border);
+  background: var(--surface-2);
+}
+.db-mut-preview.danger {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+.db-mut-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  margin-bottom: 6px;
+}
+.db-mut-preview pre {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 110px;
+  overflow: auto;
+  color: var(--text);
+}
+
 /* Performance: off-screen layout containment for large card/timeline lists */
 .studio-card {
   content-visibility: auto;

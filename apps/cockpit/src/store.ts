@@ -114,7 +114,8 @@ export interface SyncHistoryRecord {
     | "d1_timetravel"
     | "worker_deploy"
     | "worker_rollback"
-    | "cross_db_migrate";
+    | "cross_db_migrate"
+    | "studio_row_write";
   target: string;
   status: "ok" | "error";
   summary: string;

@@ -37,6 +37,11 @@ import {
   planCrossDbMigration,
   type MigrationMode,
 } from "./studio-migrate.js";
+import {
+  deleteRowOnSource,
+  insertRowOnSource,
+  updateRowOnSource,
+} from "./studio-mutate.js";
 
 export { isReadOnlySql };
 
@@ -805,6 +810,78 @@ export function registerStudioRoutes(app: Hono): void {
         confirm_replace: Boolean(body.confirm_replace),
       });
       return c.json({ ok: report.ok, report });
+    } catch (err) {
+      return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  /* ---- 四库统一安全单行增删改（支持 dry_run 预览参数化 SQL，严禁覆盖脱敏占位符） ---- */
+  app.post("/api/projects/:id/studio/row/insert", async (c) => {
+    const project = getProjectById(c.req.param("id"));
+    if (!project) return c.json({ ok: false, error: "项目不存在" }, 404);
+    const body = await c.req
+      .json<{ source_id?: string; table?: string; values?: Record<string, unknown>; dry_run?: boolean }>()
+      .catch(() => ({} as Record<string, undefined>));
+    try {
+      const result = await insertRowOnSource(project, {
+        source_id: String(body.source_id || ""),
+        table: String(body.table || ""),
+        values: (body.values && typeof body.values === "object" ? body.values : {}) as Record<string, unknown>,
+        dry_run: Boolean(body.dry_run),
+      });
+      return c.json(result);
+    } catch (err) {
+      return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post("/api/projects/:id/studio/row/update", async (c) => {
+    const project = getProjectById(c.req.param("id"));
+    if (!project) return c.json({ ok: false, error: "项目不存在" }, 404);
+    const body = await c.req
+      .json<{
+        source_id?: string;
+        table?: string;
+        pk?: Record<string, unknown>;
+        changes?: Record<string, unknown>;
+        dry_run?: boolean;
+      }>()
+      .catch(() => ({} as Record<string, undefined>));
+    try {
+      const result = await updateRowOnSource(project, {
+        source_id: String(body.source_id || ""),
+        table: String(body.table || ""),
+        pk: (body.pk && typeof body.pk === "object" ? body.pk : {}) as Record<string, unknown>,
+        changes: (body.changes && typeof body.changes === "object" ? body.changes : {}) as Record<string, unknown>,
+        dry_run: Boolean(body.dry_run),
+      });
+      return c.json(result);
+    } catch (err) {
+      return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post("/api/projects/:id/studio/row/delete", async (c) => {
+    const project = getProjectById(c.req.param("id"));
+    if (!project) return c.json({ ok: false, error: "项目不存在" }, 404);
+    const body = await c.req
+      .json<{
+        source_id?: string;
+        table?: string;
+        pk?: Record<string, unknown>;
+        confirm?: boolean;
+        dry_run?: boolean;
+      }>()
+      .catch(() => ({} as Record<string, undefined>));
+    try {
+      const result = await deleteRowOnSource(project, {
+        source_id: String(body.source_id || ""),
+        table: String(body.table || ""),
+        pk: (body.pk && typeof body.pk === "object" ? body.pk : {}) as Record<string, unknown>,
+        confirm: Boolean(body.confirm),
+        dry_run: Boolean(body.dry_run),
+      });
+      return c.json(result);
     } catch (err) {
       return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
     }

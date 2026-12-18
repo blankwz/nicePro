@@ -124,6 +124,11 @@ const studioState = {
   inspectedRow: null,
   inspectedRowIndex: -1,
   inspectorMode: "fields",
+  editUnlocked: false,
+  inspectorCreateMode: false,
+  editDraft: {},
+  editOriginal: {},
+  pendingMutation: null, // { action, payload, sql }
   addPreset: "sqlite",
   tabs: [], // { key, engine, shortEngine, title, sourceId, itemType, table, viewId, workMode }
   activeTabKey: "",
@@ -434,6 +439,39 @@ function syncToolbarControls() {
 
   const styleGroup = $("#studio-view-style-group");
   if (styleGroup) styleGroup.hidden = studioState.workMode !== "data";
+
+  const canEditTable = Boolean(
+    studioState.workMode === "data" &&
+      studioState.activeItemType === "table" &&
+      studioState.activeTable &&
+      isSql &&
+      src &&
+      ["online", "ready"].includes(src.status)
+  );
+  if (!canEditTable && studioState.editUnlocked) {
+    studioState.editUnlocked = false;
+    studioState.inspectorCreateMode = false;
+    studioState.pendingMutation = null;
+  }
+  const lockBtn = $("#btn-studio-edit-lock");
+  if (lockBtn) {
+    lockBtn.hidden = !canEditTable;
+    lockBtn.classList.toggle("unlocked", studioState.editUnlocked);
+    lockBtn.textContent = studioState.editUnlocked ? "🔓 编辑中" : "🔒 只读";
+    lockBtn.title = studioState.editUnlocked
+      ? "点击重新锁定为只读保护模式"
+      : "默认只读保护，点击解锁当前表的安全行编辑（写入前预览 SQL）";
+  }
+  const addRowBtn = $("#btn-studio-add-row");
+  if (addRowBtn) {
+    addRowBtn.hidden = !(canEditTable && studioState.editUnlocked);
+  }
+  const inspLockBtn = $("#btn-inspector-toggle-lock");
+  if (inspLockBtn) {
+    inspLockBtn.hidden = !canEditTable;
+    inspLockBtn.classList.toggle("unlocked", studioState.editUnlocked);
+    inspLockBtn.textContent = studioState.editUnlocked ? "🔓 锁定只读" : "🔒 解锁编辑";
+  }
 
   document.querySelectorAll("[data-studio-layout]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.studioLayout === studioState.layout);
@@ -1168,14 +1206,262 @@ function selectTableRow(idx, focusCol) {
   openInspector(rows[idx], focusCol);
 }
 
+function getActiveTableColumnsMeta() {
+  const fromResult = studioState.lastResult?.column_meta;
+  if (Array.isArray(fromResult) && fromResult.length) return fromResult;
+  const src = getActiveSource();
+  const tbl = src?.tables?.find((t) => t.name === studioState.activeTable);
+  return tbl?.columns || [];
+}
+
+function getRowPkPayload(row) {
+  const cols = getActiveTableColumnsMeta();
+  const pkCols = cols.filter((c) => c.pk).map((c) => c.name);
+  const pk = {};
+  for (const col of pkCols) {
+    if (row && col in row) pk[col] = row[col];
+  }
+  return { pkCols, pk };
+}
+
+function computeEditChanges() {
+  const changes = {};
+  const cols = getActiveTableColumnsMeta();
+  const colMap = new Map(cols.map((c) => [c.name, c]));
+  for (const [k, val] of Object.entries(studioState.editDraft)) {
+    const meta = colMap.get(k);
+    if (!studioState.inspectorCreateMode && meta?.pk) continue;
+    const orig = studioState.editOriginal[k];
+    if (orig === "[已脱敏]") {
+      // 脱敏字段只有用户主动输入非空值才算修改
+      if (val !== "" && val !== null && val !== undefined && val !== "[已脱敏]") {
+        changes[k] = val;
+      }
+      continue;
+    }
+    if (studioState.inspectorCreateMode) {
+      if (val !== "" && val !== undefined) changes[k] = val;
+    } else if (val !== orig) {
+      changes[k] = val;
+    }
+  }
+  return changes;
+}
+
+function syncInspectorEditFooter() {
+  const bar = $("#studio-inspector-edit-bar");
+  const saveBtn = $("#btn-mut-save");
+  const delBtn = $("#btn-mut-delete");
+  const resetBtn = $("#btn-mut-reset");
+  const previewBox = $("#studio-mut-preview");
+  const errEl = $("#studio-mut-err");
+  if (!bar) return;
+
+  const canShow = Boolean(
+    studioState.editUnlocked &&
+      studioState.workMode === "data" &&
+      studioState.activeItemType === "table" &&
+      studioState.activeTable &&
+      studioState.inspectorMode === "fields"
+  );
+  bar.hidden = !canShow;
+  if (!canShow) return;
+
+  const changes = computeEditChanges();
+  const changeCount = Object.keys(changes).length;
+  const { pkCols } = getRowPkPayload(studioState.inspectedRow);
+
+  if (studioState.inspectorCreateMode) {
+    delBtn.hidden = true;
+    resetBtn.textContent = "清空";
+    saveBtn.textContent = changeCount > 0 ? `预览并新增 (${changeCount} 列)` : "预览并新增";
+    saveBtn.disabled = changeCount === 0;
+  } else {
+    delBtn.hidden = false;
+    delBtn.disabled = pkCols.length === 0;
+    delBtn.title = pkCols.length === 0 ? "该表无主键，禁止单行删除" : "预览并删除此行";
+    resetBtn.textContent = "重置";
+    saveBtn.textContent = changeCount > 0 ? `预览并保存 (${changeCount} 处)` : "预览并保存";
+    saveBtn.disabled = changeCount === 0 || pkCols.length === 0;
+    if (pkCols.length === 0 && errEl) {
+      errEl.textContent = "该表没有主键，只读模式下可查看，但拒绝单行更新/删除以防误改多行。";
+      errEl.hidden = false;
+    }
+  }
+
+  if (!studioState.pendingMutation && previewBox) {
+    previewBox.hidden = true;
+  }
+}
+
+function renderInspectorFields(row, focusCol) {
+  const fieldsBox = $("#studio-inspector-fields");
+  fieldsBox.textContent = "";
+  studioState.editDraft = {};
+  studioState.editOriginal = {};
+  studioState.pendingMutation = null;
+  if ($("#studio-mut-preview")) $("#studio-mut-preview").hidden = true;
+  if ($("#studio-mut-err")) $("#studio-mut-err").hidden = true;
+
+  const colsMeta = getActiveTableColumnsMeta();
+  const colMap = new Map(colsMeta.map((c) => [c.name, c]));
+  const isEdit = Boolean(
+    studioState.editUnlocked &&
+      studioState.workMode === "data" &&
+      studioState.activeItemType === "table" &&
+      studioState.activeTable
+  );
+
+  const entries = studioState.inspectorCreateMode
+    ? colsMeta.map((c) => [c.name, ""])
+    : Object.entries(row || {});
+
+  let focusEl = null;
+  for (const [k, rawVal] of entries) {
+    const meta = colMap.get(k);
+    const parsed = parseMaybeJson(rawVal);
+    const displayVal = parsed !== null ? parsed : rawVal;
+    const isObj = displayVal !== null && typeof displayVal === "object";
+    const origStr =
+      rawVal === null || rawVal === undefined
+        ? null
+        : isObj
+        ? JSON.stringify(displayVal, null, 2)
+        : String(rawVal);
+
+    studioState.editOriginal[k] = origStr;
+    studioState.editDraft[k] = origStr === "[已脱敏]" ? "" : origStr;
+
+    const item = document.createElement("div");
+    item.className = `studio-field-item${focusCol === k ? " focused" : ""}`;
+
+    if (isEdit) {
+      const isPkLocked = Boolean(!studioState.inspectorCreateMode && meta?.pk);
+      const isRedacted = origStr === "[已脱敏]";
+      const isLong = isObj || (typeof origStr === "string" && origStr.length > 68) || /json|body|content|text|desc/i.test(k);
+      const isNull = studioState.editDraft[k] === null;
+      const pkBadge = meta?.pk ? `<span class="badge blue" style="font-size:9.5px;padding:0 5px">PK</span>` : "";
+      const typeTag = meta?.type ? `<span class="muted mono" style="font-size:10px">${esc(meta.type)}</span>` : "";
+      const nullBtnHtml =
+        !isPkLocked && meta?.nullable !== false
+          ? `<button type="button" class="studio-field-null-btn${isNull ? " active" : ""}" data-null-col="${esc(k)}">NULL</button>`
+          : "";
+
+      const placeholder = isRedacted
+        ? "已脱敏保护 · 留空保持原值不变"
+        : studioState.inspectorCreateMode && meta?.pk && /INT/i.test(meta.type || "")
+        ? "自增主键可留空"
+        : isNull
+        ? "NULL"
+        : "";
+
+      const controlHtml = isLong
+        ? `<textarea class="studio-field-edit-input studio-field-edit-ta" data-edit-col="${esc(k)}" ${isPkLocked ? "disabled" : ""} placeholder="${esc(placeholder)}">${esc(isNull || isRedacted ? "" : studioState.editDraft[k] ?? "")}</textarea>`
+        : `<input class="studio-field-edit-input" data-edit-col="${esc(k)}" ${isPkLocked ? "disabled" : ""} placeholder="${esc(placeholder)}" value="${esc(isNull || isRedacted ? "" : studioState.editDraft[k] ?? "")}" />`;
+
+      item.innerHTML = `
+        <div class="studio-field-head">
+          <span class="row-gap" style="gap:5px"><span class="studio-field-key mono">${esc(k)}</span>${pkBadge}${typeTag}</span>
+          <span class="row-gap" style="gap:4px">${nullBtnHtml}</span>
+        </div>
+        ${controlHtml}`;
+
+      const inputEl = item.querySelector("[data-edit-col]");
+      const nullBtn = item.querySelector("[data-null-col]");
+      const markDirty = () => {
+        const changed =
+          studioState.inspectorCreateMode
+            ? studioState.editDraft[k] !== "" && studioState.editDraft[k] !== undefined
+            : origStr === "[已脱敏]"
+            ? Boolean(studioState.editDraft[k])
+            : studioState.editDraft[k] !== origStr;
+        item.classList.toggle("dirty", changed);
+        studioState.pendingMutation = null;
+        if ($("#studio-mut-preview")) $("#studio-mut-preview").hidden = true;
+        if ($("#studio-mut-err")) $("#studio-mut-err").hidden = true;
+        syncInspectorEditFooter();
+      };
+      if (inputEl) {
+        inputEl.oninput = () => {
+          studioState.editDraft[k] = inputEl.value;
+          if (nullBtn) nullBtn.classList.remove("active");
+          markDirty();
+        };
+      }
+      if (nullBtn) {
+        nullBtn.onclick = () => {
+          const nextNull = !nullBtn.classList.contains("active");
+          nullBtn.classList.toggle("active", nextNull);
+          if (nextNull) {
+            studioState.editDraft[k] = null;
+            if (inputEl) {
+              inputEl.value = "";
+              inputEl.placeholder = "NULL";
+            }
+          } else {
+            studioState.editDraft[k] = "";
+            if (inputEl) inputEl.placeholder = "";
+          }
+          markDirty();
+        };
+      }
+    } else {
+      const bodyHtml = isObj
+        ? `<pre class="studio-field-json">${highlightJsonHtml(displayVal)}</pre>`
+        : `<div class="studio-field-val">${formatCellHtml(k, displayVal, {
+            isStatus: /status|state|outcome/i.test(k),
+            isTime: /_at$|time|date/i.test(k),
+            clickableLink: true,
+          })}</div>`;
+      item.innerHTML = `
+        <div class="studio-field-head">
+          <span class="studio-field-key mono">${esc(k)}</span>
+          <button type="button" class="field-copy-btn" title="复制字段值" aria-label="复制字段">⧉</button>
+        </div>
+        ${bodyHtml}`;
+      item.querySelector(".field-copy-btn").onclick = () => {
+        copyText(isObj ? JSON.stringify(displayVal, null, 2) : (displayVal ?? ""), ` ${k}`);
+      };
+    }
+
+    fieldsBox.append(item);
+    if (focusCol === k) focusEl = item;
+  }
+
+  syncInspectorEditFooter();
+  if (focusEl) focusEl.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+function openCreateRowInspector() {
+  if (!studioState.editUnlocked || !studioState.activeTable) return;
+  const cols = getActiveTableColumnsMeta();
+  if (!cols.length) return toast("尚未读取该表的列定义，无法新增记录");
+  studioState.inspectorCreateMode = true;
+  studioState.inspectedRow = null;
+  studioState.inspectedRowIndex = -1;
+  studioState.inspectorMode = "fields";
+  const drawer = $("#studio-inspector");
+  $("#studio-inspector-title").textContent = `新增记录 · ${studioState.activeTable}`;
+  if ($("#studio-inspector-pos")) {
+    $("#studio-inspector-pos").textContent = "填写字段后先预览参数化 SQL 再确认插入";
+  }
+  if ($("#btn-studio-row-prev")) $("#btn-studio-row-prev").disabled = true;
+  if ($("#btn-studio-row-next")) $("#btn-studio-row-next").disabled = true;
+  $("#studio-inspector-json").textContent = "{}";
+  renderInspectorFields(null);
+  applyInspectorMode();
+  drawer.hidden = false;
+  requestAnimationFrame(() => drawer.querySelector(".studio-field-edit-input:not(:disabled)")?.focus());
+}
+
 function openInspector(row, focusCol) {
+  studioState.inspectorCreateMode = false;
   studioState.inspectedRow = row;
   const rows = studioState.lastResult?.rows || [];
   const idx = studioState.inspectedRowIndex;
   const drawer = $("#studio-inspector");
   const titleEl = $("#studio-inspector-title");
   const posEl = $("#studio-inspector-pos");
-  const fieldsBox = $("#studio-inspector-fields");
   const jsonPre = $("#studio-inspector-json");
 
   const guessTitle = row.title || row.name || row.id || "记录详情";
@@ -1195,36 +1481,10 @@ function openInspector(row, focusCol) {
   }
   jsonPre.innerHTML = highlightJsonHtml(pretty);
 
-  fieldsBox.textContent = "";
-  let focusEl = null;
-  for (const [k, v] of Object.entries(pretty)) {
-    const item = document.createElement("div");
-    item.className = `studio-field-item${focusCol === k ? " focused" : ""}`;
-    const isObj = v !== null && typeof v === "object";
-    const bodyHtml = isObj
-      ? `<pre class="studio-field-json">${highlightJsonHtml(v)}</pre>`
-      : `<div class="studio-field-val">${formatCellHtml(k, v, {
-          isStatus: /status|state|outcome/i.test(k),
-          isTime: /_at$|time|date/i.test(k),
-          clickableLink: true,
-        })}</div>`;
-    item.innerHTML = `
-      <div class="studio-field-head">
-        <span class="studio-field-key mono">${esc(k)}</span>
-        <button type="button" class="field-copy-btn" title="复制字段值" aria-label="复制字段">⧉</button>
-      </div>
-      ${bodyHtml}`;
-    item.querySelector(".field-copy-btn").onclick = () => {
-      copyText(isObj ? JSON.stringify(v, null, 2) : (v ?? ""), ` ${k}`);
-    };
-    fieldsBox.append(item);
-    if (focusCol === k) focusEl = item;
-  }
-
   if (focusCol) studioState.inspectorMode = "fields";
   applyInspectorMode();
+  renderInspectorFields(row, focusCol);
   drawer.hidden = false;
-  if (focusEl) focusEl.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
 function applyInspectorMode() {
@@ -1234,6 +1494,115 @@ function applyInspectorMode() {
   document.querySelectorAll("[data-inspector-mode]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.inspectorMode === studioState.inspectorMode);
   });
+  syncInspectorEditFooter();
+}
+
+function toggleStudioEditLock() {
+  const src = getActiveSource();
+  if (!src || src.category !== "sql") {
+    return toast("HTTP API 源不支持直接修改 SQL 行");
+  }
+  studioState.editUnlocked = !studioState.editUnlocked;
+  studioState.pendingMutation = null;
+  if (!studioState.editUnlocked && studioState.inspectorCreateMode) {
+    studioState.inspectorCreateMode = false;
+    $("#studio-inspector").hidden = true;
+  }
+  syncToolbarControls();
+  if (!$("#studio-inspector").hidden && studioState.inspectedRow) {
+    renderInspectorFields(studioState.inspectedRow);
+  }
+  toast(studioState.editUnlocked ? "已解锁当前表编辑（提交前可预览参数化 SQL）" : "已恢复只读保护");
+}
+
+async function requestMutationPreview(action) {
+  if (!state.activeProject || !studioState.activeSourceId || !studioState.activeTable) return;
+  const errEl = $("#studio-mut-err");
+  const previewBox = $("#studio-mut-preview");
+  if (errEl) errEl.hidden = true;
+
+  let endpoint = "";
+  let payload = {};
+  if (action === "insert") {
+    const values = computeEditChanges();
+    if (!Object.keys(values).length) return;
+    endpoint = `/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/row/insert`;
+    payload = { source_id: studioState.activeSourceId, table: studioState.activeTable, values };
+  } else if (action === "update") {
+    const { pk } = getRowPkPayload(studioState.inspectedRow);
+    const changes = computeEditChanges();
+    if (!Object.keys(changes).length) return;
+    endpoint = `/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/row/update`;
+    payload = { source_id: studioState.activeSourceId, table: studioState.activeTable, pk, changes };
+  } else if (action === "delete") {
+    const { pk } = getRowPkPayload(studioState.inspectedRow);
+    endpoint = `/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/row/delete`;
+    payload = { source_id: studioState.activeSourceId, table: studioState.activeTable, pk, confirm: true };
+  }
+
+  try {
+    const res = await api(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, dry_run: true }),
+    });
+    studioState.pendingMutation = { action, endpoint, payload };
+    previewBox.className = `db-mut-preview${action === "delete" ? " danger" : ""}`;
+    $("#studio-mut-preview-title").textContent =
+      action === "delete"
+        ? "确认执行以下删除 SQL"
+        : action === "insert"
+        ? "确认执行以下新增 SQL"
+        : "确认执行以下更新 SQL";
+    $("#studio-mut-preview-meta").textContent = `${res.engine_label} · ${res.params_count} 参数`;
+    $("#studio-mut-preview-sql").textContent = res.sql;
+    const confirmBtn = $("#btn-mut-confirm");
+    confirmBtn.className = action === "delete" ? "btn sm danger" : "btn sm primary";
+    confirmBtn.textContent = action === "delete" ? "确认删除" : action === "insert" ? "确认新增" : "确认保存";
+    previewBox.hidden = false;
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = err.message;
+      errEl.hidden = false;
+    }
+  }
+}
+
+async function confirmPendingMutation() {
+  const pending = studioState.pendingMutation;
+  if (!pending) return;
+  const errEl = $("#studio-mut-err");
+  const confirmBtn = $("#btn-mut-confirm");
+  if (errEl) errEl.hidden = true;
+  confirmBtn.disabled = true;
+  try {
+    const res = await api(pending.endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...pending.payload, dry_run: false }),
+    });
+    studioState.pendingMutation = null;
+    $("#studio-mut-preview").hidden = true;
+    clearClientQueryCache();
+    const msg =
+      pending.action === "delete"
+        ? `已删除记录（影响 ${res.affected_rows} 行 · ${res.duration_ms} ms）`
+        : pending.action === "insert"
+        ? `已新增记录（影响 ${res.affected_rows} 行 · ${res.duration_ms} ms）`
+        : `已保存修改（影响 ${res.affected_rows} 行 · ${res.duration_ms} ms）`;
+    toast(msg);
+    studioState.inspectorCreateMode = false;
+    $("#studio-inspector").hidden = true;
+    await runTableBrowse(studioState.activeTable, studioState.page || 1, { forceRefresh: true });
+    inspectCurrentSource(false, true);
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = err.message;
+      errEl.hidden = false;
+    }
+  } finally {
+    confirmBtn.disabled = false;
+  }
 }
 
 /* ==================== MULTI-DB COMPARISON (DELTA + DIFF FILTER) ==================== */
@@ -1432,6 +1801,11 @@ export async function runTableBrowse(tableName, page = 1, opts = {}) {
     return;
   }
   const rev = ++studioState.revision;
+  if (studioState.activeTable && studioState.activeTable !== tableName) {
+    studioState.editUnlocked = false;
+    studioState.inspectorCreateMode = false;
+    studioState.pendingMutation = null;
+  }
   studioState.workMode = "data";
   studioState.activeItemType = "table";
   studioState.activeTable = tableName;
@@ -1527,6 +1901,9 @@ export async function runStudioView(viewId, opts = {}) {
   if (!state.activeProject) return;
   const projId = state.activeProject.id;
   const rev = ++studioState.revision;
+  studioState.editUnlocked = false;
+  studioState.inspectorCreateMode = false;
+  studioState.pendingMutation = null;
   studioState.workMode = "data";
   studioState.activeItemType = "view";
   studioState.activeViewId = viewId;
@@ -2838,8 +3215,26 @@ document.querySelectorAll("[data-studio-layout]").forEach((btn) => {
 $("#btn-studio-close-inspector")?.addEventListener("click", () => {
   $("#studio-inspector").hidden = true;
   studioState.inspectedRowIndex = -1;
+  studioState.inspectorCreateMode = false;
+  studioState.pendingMutation = null;
   document.querySelectorAll(".db-data-table tbody tr.selected").forEach((r) => r.classList.remove("selected"));
 });
+$("#btn-studio-edit-lock")?.addEventListener("click", toggleStudioEditLock);
+$("#btn-inspector-toggle-lock")?.addEventListener("click", toggleStudioEditLock);
+$("#btn-studio-add-row")?.addEventListener("click", openCreateRowInspector);
+$("#btn-mut-save")?.addEventListener("click", () =>
+  requestMutationPreview(studioState.inspectorCreateMode ? "insert" : "update")
+);
+$("#btn-mut-delete")?.addEventListener("click", () => requestMutationPreview("delete"));
+$("#btn-mut-reset")?.addEventListener("click", () => {
+  if (studioState.inspectorCreateMode) openCreateRowInspector();
+  else if (studioState.inspectedRow) renderInspectorFields(studioState.inspectedRow);
+});
+$("#btn-mut-cancel-preview")?.addEventListener("click", () => {
+  studioState.pendingMutation = null;
+  $("#studio-mut-preview").hidden = true;
+});
+$("#btn-mut-confirm")?.addEventListener("click", confirmPendingMutation);
 $("#btn-studio-row-prev")?.addEventListener("click", () => selectTableRow(studioState.inspectedRowIndex - 1));
 $("#btn-studio-row-next")?.addEventListener("click", () => selectTableRow(studioState.inspectedRowIndex + 1));
 $("#btn-studio-copy-row")?.addEventListener("click", () => {
