@@ -18,6 +18,7 @@ import {
   browseTableOnSource,
   compareProjectSources,
   executeReadOnlySqlOnSource,
+  explainReadOnlySqlOnSource,
   inspectDataSource,
   invalidateStudioCaches,
   isReadOnlySql,
@@ -885,6 +886,75 @@ export function registerStudioRoutes(app: Hono): void {
     } catch (err) {
       return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
     }
+  });
+
+  /* ---- SQL 执行计划诊断（EXPLAIN QUERY PLAN / EXPLAIN FORMAT TEXT） ---- */
+  app.post("/api/projects/:id/studio/explain", async (c) => {
+    const project = getProjectById(c.req.param("id"));
+    if (!project) return c.json({ ok: false, error: "项目不存在" }, 404);
+    const body = await c.req
+      .json<{ source_id?: string; sql?: string }>()
+      .catch(() => ({} as Record<string, undefined>));
+    const sql = String(body.sql || "").trim();
+    if (!sql) return c.json({ ok: false, error: "请输入要分析的 SELECT / WITH 语句" }, 400);
+    const sources = resolveProjectDataSources(project);
+    const target =
+      (body.source_id ? sources.find((s) => s.id === body.source_id) : undefined) ||
+      sources.find((s) => s.active && s.category === "sql") ||
+      sources.find((s) => s.category === "sql");
+    if (!target || target.category !== "sql") {
+      return c.json({ ok: false, error: "找不到支持 SQL 执行计划的数据源" }, 400);
+    }
+    try {
+      const plan = await explainReadOnlySqlOnSource(target, sql);
+      return c.json({ ok: true, source_id: target.id, plan });
+    } catch (err) {
+      return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  /* ---- 收藏常用只读 SQL 持久化（写入 project.schema_docs.saved_queries） ---- */
+  app.post("/api/projects/:id/studio/saved-queries", async (c) => {
+    const projectId = c.req.param("id");
+    const list = loadProjects();
+    const idx = list.findIndex((p) => p.id === projectId);
+    if (idx < 0) return c.json({ ok: false, error: "项目不存在" }, 404);
+    const body = await c.req
+      .json<{ label?: string; sql?: string }>()
+      .catch(() => ({} as Record<string, undefined>));
+    const label = String(body.label || "").trim().slice(0, 60);
+    const sql = String(body.sql || "").trim();
+    if (!label) return c.json({ ok: false, error: "请填写收藏名称" }, 400);
+    if (!sql || !isReadOnlySql(sql)) {
+      return c.json({ ok: false, error: "仅允许收藏合法的只读 SELECT / WITH 查询" }, 400);
+    }
+    const existing = list[idx].schema_docs?.saved_queries || [];
+    const next = [...existing.filter((q) => q.label !== label), { label, sql }];
+    list[idx] = {
+      ...list[idx],
+      schema_docs: { ...(list[idx].schema_docs || {}), saved_queries: next },
+      updated_at: new Date().toISOString(),
+    };
+    saveProjects(list);
+    return c.json({ ok: true, saved_queries: next });
+  });
+
+  app.delete("/api/projects/:id/studio/saved-queries", async (c) => {
+    const projectId = c.req.param("id");
+    const label = (c.req.query("label") || "").trim();
+    if (!label) return c.json({ ok: false, error: "缺少要删除的收藏名称 label" }, 400);
+    const list = loadProjects();
+    const idx = list.findIndex((p) => p.id === projectId);
+    if (idx < 0) return c.json({ ok: false, error: "项目不存在" }, 404);
+    const existing = list[idx].schema_docs?.saved_queries || [];
+    const next = existing.filter((q) => q.label !== label);
+    list[idx] = {
+      ...list[idx],
+      schema_docs: { ...(list[idx].schema_docs || {}), saved_queries: next },
+      updated_at: new Date().toISOString(),
+    };
+    saveProjects(list);
+    return c.json({ ok: true, saved_queries: next });
   });
 
   /* ---- Data Studio 统一查询（支持按表浏览 / 视图 / 自定义只读 SQL / nicePro HTTP） ---- */

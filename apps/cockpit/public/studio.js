@@ -791,28 +791,293 @@ function renderTableAndViewTree() {
 
   const savedBox = $("#studio-saved-queries");
   if (savedBox) {
-    const queries = studioState.overview?.saved_queries || [];
-    savedBox.textContent = "";
-    if (queries.length) {
-      const lbl = document.createElement("span");
-      lbl.className = "muted";
-      lbl.textContent = "常用：";
-      savedBox.append(lbl);
-      for (const q of queries) {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "btn sm";
-        b.textContent = q.label;
-        b.title = q.sql;
-        b.onclick = () => {
-          $("#studio-sql-input").value = q.sql;
-          runStudioSql();
-        };
-        savedBox.append(b);
+    renderSavedSqlChips();
+  }
+  renderSqlHistoryChips();
+}
+
+function renderSavedSqlChips() {
+  const savedBox = $("#studio-saved-queries");
+  if (!savedBox) return;
+  const queries = studioState.overview?.saved_queries || [];
+  savedBox.textContent = "";
+  if (!queries.length) return;
+  const lbl = document.createElement("span");
+  lbl.className = "muted";
+  lbl.textContent = "收藏：";
+  savedBox.append(lbl);
+  for (const q of queries) {
+    const chip = document.createElement("span");
+    chip.className = "sql-saved-chip";
+    chip.innerHTML = `<button type="button" class="sql-saved-chip-run" title="${esc(q.sql)}">${esc(q.label)}</button><button type="button" class="sql-saved-chip-del" title="移除收藏" aria-label="移除收藏">×</button>`;
+    chip.querySelector(".sql-saved-chip-run").onclick = () => {
+      $("#studio-sql-input").value = q.sql;
+      closeSqlAutocomplete();
+      runStudioSql();
+    };
+    chip.querySelector(".sql-saved-chip-del").onclick = async () => {
+      if (!state.activeProject) return;
+      try {
+        const res = await api(
+          `/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/saved-queries?label=${encodeURIComponent(q.label)}`,
+          { method: "DELETE" }
+        );
+        if (studioState.overview) studioState.overview.saved_queries = res.saved_queries || [];
+        renderSavedSqlChips();
+        toast(`已移除收藏「${q.label}」`);
+      } catch (err) {
+        toast(`移除失败：${err.message}`);
+      }
+    };
+    savedBox.append(chip);
+  }
+}
+
+/* ==================== SQL AUTOCOMPLETE, FORMATTER, SAVED QUERIES & EXPLAIN ==================== */
+
+const SQL_KEYWORDS = [
+  "SELECT", "FROM", "WHERE", "ORDER BY", "GROUP BY", "HAVING", "LIMIT", "OFFSET",
+  "LEFT JOIN", "INNER JOIN", "ON", "AND", "OR", "IN", "LIKE", "IS NULL", "IS NOT NULL",
+  "DISTINCT", "COUNT(*)", "AS", "DESC", "ASC", "WITH", "CASE WHEN",
+];
+
+const sqlAcState = { items: [], activeIndex: 0, tokenStart: 0, tokenEnd: 0 };
+
+function closeSqlAutocomplete() {
+  const menu = $("#studio-sql-ac");
+  if (menu) menu.hidden = true;
+  sqlAcState.items = [];
+}
+
+function buildSqlSuggestions(text, caretPos, forceOpen = false) {
+  const before = text.slice(0, caretPos);
+  const dotMatch = before.match(/([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$/);
+  const wordMatch = before.match(/([A-Za-z_][A-Za-z0-9_]*)$/);
+  const src = getActiveSource();
+  const tables = src?.tables || [];
+
+  // 场景 1: 输入 `tableName.` -> 精准推荐该表列
+  if (dotMatch) {
+    const tblHint = dotMatch[1].toLowerCase();
+    const prefix = dotMatch[2].toLowerCase();
+    const matchedTbl = tables.find((t) => t.name.toLowerCase() === tblHint);
+    const cols = matchedTbl?.columns || [];
+    const items = cols
+      .filter((c) => !prefix || c.name.toLowerCase().includes(prefix))
+      .slice(0, 12)
+      .map((c) => ({
+        insert: c.name,
+        label: c.name,
+        kind: "col",
+        kindText: c.pk ? "PK" : "列",
+        sub: `${matchedTbl.name} · ${c.type || "TEXT"}`,
+      }));
+    return { items, start: caretPos - dotMatch[2].length, end: caretPos };
+  }
+
+  const word = wordMatch ? wordMatch[1] : "";
+  const prefix = word.toLowerCase();
+  if (!prefix && !forceOpen) return { items: [], start: caretPos, end: caretPos };
+
+  const beforeWord = before.slice(0, caretPos - word.length);
+  const afterFromOrJoin = /\b(FROM|JOIN)\s+["`]?$/i.test(beforeWord);
+
+  // 解析 SQL 中已引用的表，优先推荐它们的列
+  const mentionedTables = new Set();
+  for (const m of text.matchAll(/\b(?:FROM|JOIN)\s+["`]?([A-Za-z_][A-Za-z0-9_]*)["`]?/gi)) {
+    mentionedTables.add(m[1].toLowerCase());
+  }
+  if (!mentionedTables.size && studioState.activeTable) {
+    mentionedTables.add(studioState.activeTable.toLowerCase());
+  }
+
+  const items = [];
+  const seen = new Set();
+  const push = (it) => {
+    const key = `${it.kind}:${it.insert.toLowerCase()}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    items.push(it);
+  };
+
+  if (afterFromOrJoin) {
+    for (const t of tables) {
+      if (!prefix || t.name.toLowerCase().includes(prefix) || (t.label && t.label.toLowerCase().includes(prefix))) {
+        push({
+          insert: t.name,
+          label: t.name,
+          kind: "tbl",
+          kindText: "表",
+          sub: t.label && t.label !== t.name ? `${t.label} (${fmtNum(t.row_count)} 行)` : `${fmtNum(t.row_count)} 行`,
+        });
+      }
+    }
+    return { items: items.slice(0, 12), start: caretPos - word.length, end: caretPos };
+  }
+
+  // 先推荐引用表的列，再推荐表名，最后推荐关键词
+  for (const t of tables) {
+    if (!mentionedTables.has(t.name.toLowerCase())) continue;
+    for (const c of t.columns || []) {
+      if (!prefix || c.name.toLowerCase().includes(prefix)) {
+        push({
+          insert: c.name,
+          label: c.name,
+          kind: "col",
+          kindText: c.pk ? "PK" : "列",
+          sub: `${t.name} · ${c.type || "TEXT"}`,
+        });
       }
     }
   }
-  renderSqlHistoryChips();
+  for (const t of tables) {
+    if (!prefix || t.name.toLowerCase().includes(prefix)) {
+      push({
+        insert: t.name,
+        label: t.name,
+        kind: "tbl",
+        kindText: "表",
+        sub: t.label && t.label !== t.name ? t.label : `${fmtNum(t.row_count)} 行`,
+      });
+    }
+  }
+  for (const kw of SQL_KEYWORDS) {
+    if (!prefix || kw.toLowerCase().startsWith(prefix)) {
+      push({ insert: kw, label: kw, kind: "kw", kindText: "SQL", sub: "关键字" });
+    }
+  }
+
+  return { items: items.slice(0, 10), start: caretPos - word.length, end: caretPos };
+}
+
+function renderSqlAutocomplete() {
+  const menu = $("#studio-sql-ac");
+  if (!menu) return;
+  if (!sqlAcState.items.length) {
+    menu.hidden = true;
+    return;
+  }
+  if (sqlAcState.activeIndex >= sqlAcState.items.length) sqlAcState.activeIndex = 0;
+  menu.innerHTML = sqlAcState.items
+    .map(
+      (it, idx) => `<button type="button" class="sql-ac-item${idx === sqlAcState.activeIndex ? " active" : ""}" data-ac-idx="${idx}" role="option" aria-selected="${idx === sqlAcState.activeIndex}">
+        <span class="sql-ac-left"><span class="sql-ac-kind ${it.kind}">${esc(it.kindText)}</span><strong class="mono">${esc(it.label)}</strong></span>
+        <span class="sql-ac-sub">${esc(it.sub)}</span>
+      </button>`
+    )
+    .join("");
+  menu.hidden = false;
+  menu.onmousedown = (e) => {
+    const btn = e.target.closest("[data-ac-idx]");
+    if (!btn) return;
+    e.preventDefault();
+    acceptSqlSuggestion(Number(btn.dataset.acIdx));
+  };
+}
+
+function acceptSqlSuggestion(idx) {
+  const input = $("#studio-sql-input");
+  const item = sqlAcState.items[idx];
+  if (!input || !item) return;
+  const val = input.value;
+  const next = `${val.slice(0, sqlAcState.tokenStart)}${item.insert}${val.slice(sqlAcState.tokenEnd)}`;
+  input.value = next;
+  const pos = sqlAcState.tokenStart + item.insert.length;
+  input.setSelectionRange(pos, pos);
+  input.focus();
+  closeSqlAutocomplete();
+}
+
+function refreshSqlAutocomplete(forceOpen = false) {
+  const input = $("#studio-sql-input");
+  if (!input) return;
+  const pos = input.selectionStart ?? input.value.length;
+  const { items, start, end } = buildSqlSuggestions(input.value, pos, forceOpen);
+  sqlAcState.items = items;
+  sqlAcState.activeIndex = 0;
+  sqlAcState.tokenStart = start;
+  sqlAcState.tokenEnd = end;
+  renderSqlAutocomplete();
+}
+
+function formatSqlQuick(raw) {
+  const clean = raw.trim().replace(/\s+/g, " ");
+  if (!clean) return "";
+  return clean
+    .replace(/\s+\b(FROM|LEFT JOIN|RIGHT JOIN|INNER JOIN|JOIN|WHERE|GROUP BY|HAVING|ORDER BY|LIMIT|OFFSET)\b/gi, "\n$1")
+    .replace(/\s+\b(AND|OR)\b/gi, "\n  $1");
+}
+
+async function runStudioExplain() {
+  if (!state.activeProject || !studioState.activeSourceId) return;
+  const sql = $("#studio-sql-input").value.trim();
+  const errBox = $("#studio-sql-error");
+  const card = $("#studio-explain-card");
+  if (!sql) return toast("请输入只读 SELECT / WITH 语句");
+  if (errBox) errBox.hidden = true;
+  const btn = $("#btn-studio-explain-sql");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/explain`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_id: studioState.activeSourceId, sql }),
+    });
+    const plan = res.plan;
+    const verdictEl = $("#studio-explain-verdict");
+    verdictEl.className = `badge ${plan.verdict === "index" ? "ok" : plan.verdict === "full_scan" ? "warn" : "blue"}`;
+    verdictEl.textContent = plan.verdict === "index" ? `✓ ${plan.verdict_label}` : plan.verdict === "full_scan" ? `⚠ ${plan.verdict_label}` : plan.verdict_label;
+    $("#studio-explain-meta").textContent = `${plan.engine_label} · ${plan.duration_ms} ms`;
+    const linesEl = $("#studio-explain-lines");
+    linesEl.innerHTML = (plan.lines?.length ? plan.lines : ["(无返回计划行)"])
+      .map((line) => {
+        const cls = /(USING\s+(?:COVERING\s+)?INDEX|Index\s+(?:Only\s+)?Scan|Bitmap Index Scan|USING\s+INTEGER\s+PRIMARY\s+KEY)/i.test(line)
+          ? "idx"
+          : /(\bSCAN\b|\bSeq Scan\b)/i.test(line)
+          ? "scan"
+          : "";
+        return `<div class="sql-plan-line ${cls}">${esc(line)}</div>`;
+      })
+      .join("");
+    card.hidden = false;
+  } catch (err) {
+    if (errBox) {
+      errBox.textContent = err.message;
+      errBox.hidden = false;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function saveCurrentSqlFavorite() {
+  if (!state.activeProject) return;
+  const sql = $("#studio-sql-input").value.trim();
+  const label = ($("#studio-save-sql-label").value || "").trim();
+  const errBox = $("#studio-sql-error");
+  if (errBox) errBox.hidden = true;
+  if (!sql) return toast("SQL 不能为空");
+  if (!label) {
+    $("#studio-save-sql-label").focus();
+    return toast("请填写收藏名称");
+  }
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/saved-queries`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label, sql }),
+    });
+    if (studioState.overview) studioState.overview.saved_queries = res.saved_queries || [];
+    renderSavedSqlChips();
+    $("#studio-save-sql-bar").hidden = true;
+    $("#studio-save-sql-label").value = "";
+    toast(`已收藏「${label}」`);
+  } catch (err) {
+    if (errBox) {
+      errBox.textContent = err.message;
+      errBox.hidden = false;
+    }
+  }
 }
 
 /* ==================== SKELETON LOADER ==================== */
@@ -3143,15 +3408,83 @@ $("#btn-studio-next")?.addEventListener("click", () => {
   if (studioState.activeTable) runTableBrowse(studioState.activeTable, studioState.page + 1);
 });
 
-$("#btn-studio-run-sql")?.addEventListener("click", runStudioSql);
+$("#btn-studio-run-sql")?.addEventListener("click", () => {
+  closeSqlAutocomplete();
+  runStudioSql();
+});
+$("#btn-studio-explain-sql")?.addEventListener("click", () => {
+  closeSqlAutocomplete();
+  runStudioExplain();
+});
+$("#btn-studio-close-explain")?.addEventListener("click", () => {
+  $("#studio-explain-card").hidden = true;
+});
+$("#btn-studio-fmt-sql")?.addEventListener("click", () => {
+  const input = $("#studio-sql-input");
+  if (!input.value.trim()) return;
+  input.value = formatSqlQuick(input.value);
+  input.focus();
+});
+$("#btn-studio-save-sql")?.addEventListener("click", () => {
+  const sql = $("#studio-sql-input").value.trim();
+  if (!sql) return toast("请先输入要收藏的只读 SQL");
+  const bar = $("#studio-save-sql-bar");
+  bar.hidden = !bar.hidden;
+  if (!bar.hidden) {
+    const m = sql.match(/\bFROM\s+["`]?([A-Za-z_][A-Za-z0-9_]*)["`]?/i);
+    $("#studio-save-sql-label").value = m ? `查询 ${m[1]}` : "常用查询";
+    $("#studio-save-sql-label").focus();
+    $("#studio-save-sql-label").select();
+  }
+});
+$("#btn-studio-save-sql-confirm")?.addEventListener("click", saveCurrentSqlFavorite);
+$("#btn-studio-save-sql-cancel")?.addEventListener("click", () => {
+  $("#studio-save-sql-bar").hidden = true;
+});
+$("#studio-save-sql-label")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") saveCurrentSqlFavorite();
+  else if (e.key === "Escape") $("#studio-save-sql-bar").hidden = true;
+});
 $("#btn-studio-clear-sql")?.addEventListener("click", () => {
   $("#studio-sql-input").value = "";
+  closeSqlAutocomplete();
+  $("#studio-explain-card").hidden = true;
+  $("#studio-save-sql-bar").hidden = true;
   const errBox = $("#studio-sql-error");
   if (errBox) errBox.hidden = true;
   $("#studio-sql-input").focus();
 });
+$("#studio-sql-input")?.addEventListener("input", () => refreshSqlAutocomplete(false));
+$("#studio-sql-input")?.addEventListener("blur", () => setTimeout(closeSqlAutocomplete, 120));
 $("#studio-sql-input")?.addEventListener("keydown", (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") runStudioSql();
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    e.preventDefault();
+    closeSqlAutocomplete();
+    runStudioSql();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.code === "Space") {
+    e.preventDefault();
+    refreshSqlAutocomplete(true);
+    return;
+  }
+  const acOpen = !$("#studio-sql-ac")?.hidden && sqlAcState.items.length > 0;
+  if (!acOpen) return;
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    sqlAcState.activeIndex = (sqlAcState.activeIndex + 1) % sqlAcState.items.length;
+    renderSqlAutocomplete();
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    sqlAcState.activeIndex = (sqlAcState.activeIndex - 1 + sqlAcState.items.length) % sqlAcState.items.length;
+    renderSqlAutocomplete();
+  } else if (e.key === "Tab" || e.key === "Enter") {
+    e.preventDefault();
+    acceptSqlSuggestion(sqlAcState.activeIndex);
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    closeSqlAutocomplete();
+  }
 });
 
 $("#btn-studio-export-csv")?.addEventListener("click", () => { closeTopMenus(); exportCurrentRows("csv"); });

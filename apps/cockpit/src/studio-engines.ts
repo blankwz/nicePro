@@ -1357,6 +1357,109 @@ async function inspectDataSourceUncached(
   }
 }
 
+export interface ExplainPlanResult {
+  dialect: "sqlite-family" | "postgres";
+  engine_label: string;
+  explain_sql: string;
+  uses_index: boolean;
+  has_full_scan: boolean;
+  verdict: "index" | "full_scan" | "neutral";
+  verdict_label: string;
+  lines: string[];
+  raw_rows: Array<Record<string, unknown>>;
+  duration_ms: number;
+}
+
+export async function explainReadOnlySqlOnSource(
+  source: StudioDataSource,
+  sql: string
+): Promise<ExplainPlanResult> {
+  const cleaned = sql.trim().replace(/;+\s*$/, "");
+  if (!isReadOnlySql(cleaned)) {
+    throw new Error("执行计划仅支持只读 SELECT / WITH 查询");
+  }
+  const isPg = source.dialect === "postgres";
+  const explainSql = isPg ? `EXPLAIN (FORMAT TEXT) ${cleaned}` : `EXPLAIN QUERY PLAN ${cleaned}`;
+  const t0 = performance.now();
+
+  let rawRows: Array<Record<string, unknown>> = [];
+  if (source.kind === "sqlite") {
+    const dbPath = source._internal?.sqlitePath;
+    if (!dbPath || !fs.existsSync(dbPath)) {
+      throw new Error(`本地 SQLite 文件不存在：${dbPath || source.target_summary}`);
+    }
+    const db = getPooledSqlite(dbPath);
+    rawRows = db.prepare(explainSql).all() as Array<Record<string, unknown>>;
+  } else if (source.kind === "d1" && source._internal?.d1Id) {
+    const res = await cfFetch<Array<{ results?: Array<Record<string, unknown>> }>>(
+      `/accounts/{account_id}/d1/database/${encodeURIComponent(source._internal.d1Id)}/query`,
+      { method: "POST", body: JSON.stringify({ sql: explainSql, params: [] }) }
+    );
+    rawRows = Array.isArray(res) && res[0]?.results ? res[0].results : [];
+  } else if (source._internal?.profileSpec) {
+    rawRows = await withTimeout(
+      withSqlProvider(source._internal.profileSpec, async (provider, ctx) => {
+        const res = await provider.execute<Record<string, unknown>>(
+          {
+            sql: explainSql,
+            params: [],
+            operationId: "cockpit.studio.explain",
+            readOnly: true,
+          },
+          ctx
+        );
+        return res.rows || [];
+      }),
+      10_000,
+      `${source.engine_label} 执行计划`
+    );
+  } else {
+    throw new Error(`数据源 ${source.label} 不支持 SQL 执行计划`);
+  }
+
+  const lines = rawRows.map((row) => {
+    if (isPg) {
+      return String(row["QUERY PLAN"] ?? Object.values(row)[0] ?? "");
+    }
+    const detail = row.detail ?? row.DETAIL ?? Object.values(row).join(" ");
+    return String(detail);
+  });
+
+  const joined = lines.join("\n");
+  const usesIndex = isPg
+    ? /(Index Scan|Index Only Scan|Bitmap Index Scan)/i.test(joined)
+    : /(USING\s+(?:COVERING\s+)?INDEX|USING\s+INTEGER\s+PRIMARY\s+KEY|SEARCH\s+)/i.test(joined);
+  const hasFullScan = isPg
+    ? /\bSeq Scan\b/i.test(joined)
+    : /\bSCAN\b(?![^(\n]*USING\s+(?:COVERING\s+)?INDEX)/i.test(joined);
+
+  let verdict: ExplainPlanResult["verdict"] = "neutral";
+  let verdictLabel = "执行计划已生成";
+  if (usesIndex && !hasFullScan) {
+    verdict = "index";
+    verdictLabel = "已命中索引（无全表扫描）";
+  } else if (hasFullScan && usesIndex) {
+    verdict = "full_scan";
+    verdictLabel = "部分命中索引，仍含全表扫描";
+  } else if (hasFullScan) {
+    verdict = "full_scan";
+    verdictLabel = "检测到全表扫描（大表建议建索引）";
+  }
+
+  return {
+    dialect: isPg ? "postgres" : "sqlite-family",
+    engine_label: source.engine_label,
+    explain_sql: explainSql,
+    uses_index: usesIndex,
+    has_full_scan: hasFullScan,
+    verdict,
+    verdict_label: verdictLabel,
+    lines,
+    raw_rows: rawRows,
+    duration_ms: Number((performance.now() - t0).toFixed(2)),
+  };
+}
+
 export async function executeReadOnlySqlOnSource(
   source: StudioDataSource,
   sql: string

@@ -259,11 +259,38 @@
               <div id="studio-sql-history-wrap" class="row-gap"></div>
             </div>
             <div class="sql-box">
-              <textarea id="studio-sql-input" rows="2" placeholder="输入只读 SELECT / WITH 语句（Ctrl+Enter 执行，敏感列自动脱敏）"></textarea>
-              <div class="db-sql-actions">
-                <button type="button" id="btn-studio-run-sql" class="btn primary">执行</button>
-                <button type="button" id="btn-studio-clear-sql" class="btn sm">清空</button>
+              <div class="sql-editor-wrap">
+                <textarea id="studio-sql-input" rows="3" placeholder="输入只读 SELECT / WITH 语句（输入表/列名自动补全 · Ctrl+Space 唤起补全 · Ctrl+Enter 执行）" spellcheck="false"></textarea>
+                <div id="studio-sql-ac" class="sql-ac-menu" role="listbox" aria-label="SQL 自动补全建议" hidden></div>
               </div>
+              <div class="db-sql-actions">
+                <div class="row-gap" style="gap:6px">
+                  <button type="button" id="btn-studio-run-sql" class="btn primary">执行</button>
+                  <button type="button" id="btn-studio-explain-sql" class="btn" title="分析 SQL 执行计划，检查是否命中索引或存在全表扫描">执行计划</button>
+                </div>
+                <div class="row-gap" style="gap:5px">
+                  <button type="button" id="btn-studio-fmt-sql" class="btn sm" title="格式化 SQL 缩进与换行">格式化</button>
+                  <button type="button" id="btn-studio-save-sql" class="btn sm" title="收藏为项目常用查询">☆ 收藏</button>
+                  <button type="button" id="btn-studio-clear-sql" class="btn sm">清空</button>
+                </div>
+              </div>
+            </div>
+            <div id="studio-save-sql-bar" class="sql-save-bar" hidden>
+              <span class="muted">收藏名称：</span>
+              <input id="studio-save-sql-label" class="input" placeholder="如：最近 20 条记录" autocomplete="off" />
+              <button type="button" id="btn-studio-save-sql-confirm" class="btn sm primary">保存收藏</button>
+              <button type="button" id="btn-studio-save-sql-cancel" class="btn sm">取消</button>
+            </div>
+            <div id="studio-explain-card" class="sql-explain-card" hidden>
+              <div class="sql-explain-head">
+                <div class="row-gap">
+                  <strong style="font-size:12px">执行计划 (EXPLAIN)</strong>
+                  <span id="studio-explain-verdict" class="badge gray"></span>
+                  <span id="studio-explain-meta" class="muted mono" style="font-size:11px"></span>
+                </div>
+                <button type="button" id="btn-studio-close-explain" class="icon-btn" aria-label="关闭执行计划">×</button>
+              </div>
+              <div id="studio-explain-lines" class="sql-explain-lines mono"></div>
             </div>
             <div id="studio-sql-error" class="studio-err-line" style="margin-top:8px" hidden></div>
           </div>

@@ -531,6 +531,60 @@ describe("apps/cockpit multi-DB visualization & studio API", () => {
     expect(delComposite.status).toBe(200);
     expect(((await delComposite.json()) as any).affected_rows).toBe(1);
 
+    // 8d. EXPLAIN query plan (index lookup vs full scan + mutating SQL rejection) & saved queries persistence
+    const expIdx = await app.request("/api/projects/prompts-vault/studio/explain", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: "profile:sqlite-main",
+        sql: "SELECT * FROM prompts WHERE id = 'p1'",
+      }),
+    });
+    expect(expIdx.status).toBe(200);
+    const expIdxJson = (await expIdx.json()) as any;
+    expect(expIdxJson.plan.uses_index).toBe(true);
+    expect(expIdxJson.plan.verdict).toBe("index");
+
+    const expScan = await app.request("/api/projects/prompts-vault/studio/explain", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: "profile:sqlite-main",
+        sql: "SELECT * FROM prompts WHERE title = 'Doc Writer'",
+      }),
+    });
+    expect(expScan.status).toBe(200);
+    expect(((await expScan.json()) as any).plan.has_full_scan).toBe(true);
+
+    const expMut = await app.request("/api/projects/prompts-vault/studio/explain", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_id: "profile:sqlite-main", sql: "DELETE FROM prompts" }),
+    });
+    expect(expMut.status).toBe(400);
+
+    const saveQ = await app.request("/api/projects/prompts-vault/studio/saved-queries", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label: "活跃提示词", sql: "SELECT id, title FROM prompts WHERE status = 'active' LIMIT 20" }),
+    });
+    expect(saveQ.status).toBe(200);
+    expect(((await saveQ.json()) as any).saved_queries.some((q: any) => q.label === "活跃提示词")).toBe(true);
+
+    const saveBad = await app.request("/api/projects/prompts-vault/studio/saved-queries", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label: "危险语句", sql: "DROP TABLE prompts" }),
+    });
+    expect(saveBad.status).toBe(400);
+
+    const delQ = await app.request(
+      `/api/projects/prompts-vault/studio/saved-queries?label=${encodeURIComponent("活跃提示词")}`,
+      { method: "DELETE" }
+    );
+    expect(delQ.status).toBe(200);
+    expect(((await delQ.json()) as any).saved_queries.some((q: any) => q.label === "活跃提示词")).toBe(false);
+
     // 9. Query nicePro HTTP view with redaction
     const httpRes = await app.request("/api/projects/prompts-vault/studio/query", {
       method: "POST",
