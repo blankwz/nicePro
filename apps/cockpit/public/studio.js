@@ -1312,7 +1312,10 @@ function renderComparisonContent() {
           <button type="button" class="db-seg-btn${!studioState.compareOnlyDiff ? " active" : ""}" data-cmp-filter="all">全部表 (${allTables.length})</button>
           <button type="button" class="db-seg-btn${studioState.compareOnlyDiff ? " active" : ""}" data-cmp-filter="diff">仅看有差异 (${diffCount})</button>
         </div>
-        <span class="muted" style="font-size:11.5px">点击任意引擎卡片或单元格直接进入对应数据表</span>
+        <div class="row-gap">
+          <span class="muted" style="font-size:11.5px">点击任意单元格直达数据表</span>
+          ${sources.length >= 2 ? `<button type="button" class="btn sm primary" id="btn-open-migrate-wizard">⇄ 跨库迁移数据</button>` : ""}
+        </div>
       </div>
       ${summaryHtml}
       <div class="card studio-table-card" style="margin-top:14px">
@@ -1339,6 +1342,7 @@ function renderComparisonContent() {
       selectSource(sid, tbl ? { table: tbl } : {});
     };
   });
+  canvas.querySelector("#btn-open-migrate-wizard")?.addEventListener("click", () => openMigrateWizard());
 }
 
 async function openComparisonView(forceRefresh = false) {
@@ -1919,6 +1923,13 @@ function buildCmdKItems(query) {
       badge: "Compare",
       run: () => openComparisonView(),
     });
+    items.push({
+      group: "快捷操作",
+      title: "跨数据库迁移向导（Dry-Run + 自动核验）",
+      sub: `在 ${sqlCount} 个 SQL 引擎间安全合并或覆盖同步数据`,
+      badge: "Migrate",
+      run: () => openMigrateWizard(),
+    });
   }
   if (src?.category === "sql") {
     items.push({
@@ -2316,6 +2327,313 @@ async function submitQuickNewProject() {
   }
 }
 
+/* ==================== 3-STEP VISUAL CROSS-DB MIGRATION WIZARD ==================== */
+
+const migState = {
+  step: 1,
+  mode: "upsert",
+  plan: null,
+  selectedTables: new Set(),
+};
+
+function setMigStep(step) {
+  migState.step = step;
+  for (const s of [1, 2, 3]) {
+    const pane = $(`#mig-pane-${s}`);
+    const foot = $(`#mig-foot-${s}`);
+    if (pane) pane.hidden = s !== step;
+    if (foot) foot.hidden = s !== step;
+  }
+  document.querySelectorAll("[data-mig-step]").forEach((el) => {
+    const n = Number(el.dataset.migStep);
+    el.classList.toggle("active", n === step);
+    el.classList.toggle("done", n < step);
+  });
+}
+
+function setMigMode(mode) {
+  migState.mode = mode === "replace" ? "replace" : "upsert";
+  document.querySelectorAll("[data-mig-mode]").forEach((btn) => {
+    const active = btn.dataset.migMode === migState.mode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", String(active));
+  });
+}
+
+function updateMigExecuteBtn() {
+  const execBtn = $("#btn-mig-execute");
+  const hint = $("#mig-selected-hint");
+  const count = migState.selectedTables.size;
+  const rowsEst = (migState.plan?.tables || [])
+    .filter((t) => migState.selectedTables.has(t.table))
+    .reduce((acc, t) => acc + (t.source_rows || 0), 0);
+  if (hint) hint.textContent = `已选 ${count} 张表 · 预计写入 ${fmtNum(rowsEst)} 行`;
+  const needConfirm = migState.mode === "replace";
+  const confirmed = !needConfirm || Boolean($("#mig-confirm-replace")?.checked);
+  if (execBtn) execBtn.disabled = count === 0 || !confirmed;
+}
+
+function openMigrateWizard() {
+  if (!state.activeProject) return toast("请先选择一个项目");
+  const sqlSources = studioState.sources.filter((s) => s.category === "sql");
+  if (sqlSources.length < 2) {
+    return toast("当前项目至少需要 2 个 SQL 数据库源才能进行跨库迁移");
+  }
+  const srcSel = $("#mig-source-select");
+  const tgtSel = $("#mig-target-select");
+  const buildOpts = (sel) => {
+    sel.textContent = "";
+    for (const s of sqlSources) {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      const st = shortSourceStatus(s).text;
+      opt.textContent = `${s.label} (${st})`;
+      sel.append(opt);
+    }
+  };
+  buildOpts(srcSel);
+  buildOpts(tgtSel);
+
+  const defaultSrc =
+    sqlSources.find((s) => s.id === studioState.activeSourceId && (s.status === "online" || s.status === "ready")) ||
+    sqlSources.find((s) => s.status === "online" || s.status === "ready") ||
+    sqlSources[0];
+  const defaultTgt =
+    sqlSources.find((s) => s.id !== defaultSrc.id && (s.status === "online" || s.status === "ready" || s.status === "uninitialized")) ||
+    sqlSources.find((s) => s.id !== defaultSrc.id) ||
+    sqlSources[0];
+  srcSel.value = defaultSrc.id;
+  tgtSel.value = defaultTgt.id;
+
+  setMigMode("upsert");
+  $("#mig-create-missing").checked = true;
+  $("#mig-err-1").hidden = true;
+  $("#mig-err-2").hidden = true;
+  migState.plan = null;
+  migState.selectedTables = new Set();
+  setMigStep(1);
+  $("#migrate-modal").hidden = false;
+}
+
+function closeMigrateWizard() {
+  const modal = $("#migrate-modal");
+  if (modal) modal.hidden = true;
+}
+
+function renderMigrationPlan(plan) {
+  migState.plan = plan;
+  migState.selectedTables = new Set(plan.tables.filter((t) => t.default_selected).map((t) => t.table));
+
+  const modeBadge =
+    plan.mode === "replace"
+      ? `<span class="badge warn">清空覆盖 (Replace)</span>`
+      : `<span class="badge ok">安全合并 (Upsert)</span>`;
+  $("#mig-plan-summary").innerHTML = `
+    <div class="row-gap">
+      <span class="engine-chip" data-engine="${esc(plan.source.kind)}">${esc(plan.source.engine_label)}</span>
+      <strong>${esc(shortSourceName(plan.source))}</strong>
+      <span class="muted">→</span>
+      <span class="engine-chip" data-engine="${esc(plan.target.kind)}">${esc(plan.target.engine_label)}</span>
+      <strong>${esc(shortSourceName(plan.target))}</strong>
+    </div>
+    <div class="row-gap">${modeBadge}<span class="muted mono">可迁 ${plan.migratable_tables} / ${plan.tables.length} 表</span></div>`;
+
+  const warnBox = $("#mig-plan-warnings");
+  if (plan.warnings?.length) {
+    warnBox.hidden = false;
+    warnBox.innerHTML = `<ul>${plan.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
+  } else {
+    warnBox.hidden = true;
+  }
+
+  const tbody = $("#mig-plan-tbody");
+  tbody.innerHTML = plan.tables
+    .map((t) => {
+      const checked = migState.selectedTables.has(t.table) ? "checked" : "";
+      const disabled = t.can_migrate ? "" : "disabled";
+      const deltaHtml =
+        t.delta === null
+          ? `<span class="muted">—</span>`
+          : t.delta > 0
+          ? `<span class="cmp-delta pos">+${fmtNum(t.delta)}</span>`
+          : t.delta < 0
+          ? `<span class="cmp-delta neg">${fmtNum(t.delta)}</span>`
+          : `<span class="muted">0</span>`;
+      const tone =
+        t.status === "ready"
+          ? "ok"
+          : t.status === "will_create"
+          ? "blue"
+          : t.status === "no_pk_for_upsert"
+          ? "warn"
+          : "err";
+      return `<tr>
+        <td><input type="checkbox" class="mig-tbl-chk" data-mig-tbl="${esc(t.table)}" ${checked} ${disabled} /></td>
+        <td><strong class="mono">${esc(t.table)}</strong>${t.label && t.label !== t.table ? ` <span class="muted" style="font-size:11px">${esc(t.label)}</span>` : ""}</td>
+        <td class="mono">${fmtNum(t.source_rows)}</td>
+        <td class="mono">${t.target_rows === null ? "无此表" : fmtNum(t.target_rows)}</td>
+        <td>${deltaHtml}</td>
+        <td class="mono">${t.common_columns.length} 列</td>
+        <td><span class="badge ${tone}">${esc(t.status_text)}</span></td>
+      </tr>`;
+    })
+    .join("");
+
+  const migratableNames = plan.tables.filter((t) => t.can_migrate).map((t) => t.table);
+  const selAll = $("#mig-select-all");
+  selAll.checked = migratableNames.length > 0 && migratableNames.every((n) => migState.selectedTables.has(n));
+  selAll.onchange = () => {
+    migState.selectedTables.clear();
+    if (selAll.checked) migratableNames.forEach((n) => migState.selectedTables.add(n));
+    tbody.querySelectorAll(".mig-tbl-chk:not(:disabled)").forEach((cb) => { cb.checked = selAll.checked; });
+    updateMigExecuteBtn();
+  };
+  tbody.onchange = (e) => {
+    const cb = e.target.closest(".mig-tbl-chk");
+    if (!cb) return;
+    if (cb.checked) migState.selectedTables.add(cb.dataset.migTbl);
+    else migState.selectedTables.delete(cb.dataset.migTbl);
+    selAll.checked = migratableNames.length > 0 && migratableNames.every((n) => migState.selectedTables.has(n));
+    updateMigExecuteBtn();
+  };
+
+  const confirmWrap = $("#mig-replace-confirm-wrap");
+  const confirmCb = $("#mig-confirm-replace");
+  confirmCb.checked = false;
+  confirmWrap.hidden = plan.mode !== "replace";
+  $("#mig-confirm-replace-text").textContent = `我已确认清空目标库「${plan.target.label}」所选表并用源库数据覆盖`;
+  confirmCb.onchange = updateMigExecuteBtn;
+  $("#mig-err-2").hidden = true;
+  updateMigExecuteBtn();
+}
+
+async function runMigrationPlanStep() {
+  if (!state.activeProject) return;
+  const sourceId = $("#mig-source-select").value;
+  const targetId = $("#mig-target-select").value;
+  const errEl = $("#mig-err-1");
+  errEl.hidden = true;
+
+  if (!sourceId || !targetId || sourceId === targetId) {
+    errEl.textContent = "源数据库和目标数据库不能相同";
+    errEl.hidden = false;
+    return;
+  }
+
+  const btn = $("#btn-mig-run-plan");
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "正在只读预演…";
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/migrate/plan`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: sourceId,
+        target_id: targetId,
+        mode: migState.mode,
+        create_missing_tables: Boolean($("#mig-create-missing").checked),
+      }),
+    });
+    renderMigrationPlan(res.plan);
+    setMigStep(2);
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
+async function runMigrationExecuteStep() {
+  if (!state.activeProject || !migState.plan) return;
+  const tables = [...migState.selectedTables];
+  if (!tables.length) return;
+  const errEl = $("#mig-err-2");
+  errEl.hidden = true;
+
+  const btn = $("#btn-mig-execute");
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "正在迁移并核验…";
+
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/migrate/execute`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: migState.plan.source.id,
+        target_id: migState.plan.target.id,
+        tables,
+        mode: migState.mode,
+        create_missing_tables: Boolean($("#mig-create-missing").checked),
+        confirm_replace: migState.mode === "replace" ? Boolean($("#mig-confirm-replace").checked) : false,
+      }),
+    });
+    const report = res.report;
+    clearClientQueryCache();
+    const banner = $("#mig-result-banner");
+    banner.className = `mig-result-banner ${report.ok && report.overall_parity_ok ? "ok" : "err"}`;
+    banner.innerHTML = report.ok && report.overall_parity_ok
+      ? `<strong>迁移完成且核验通过 ✓</strong> 共迁移 <strong>${report.total_tables_migrated}</strong> 张表、写入 <strong>${fmtNum(report.total_rows_written)}</strong> 行（耗时 ${report.duration_ms} ms）。`
+      : `<strong>迁移已结束（部分表存在告警或失败）</strong> 已成功 ${report.total_tables_migrated} 张表，写入 ${fmtNum(report.total_rows_written)} 行（耗时 ${report.duration_ms} ms），请查看下方逐表详情。`;
+
+    $("#mig-result-tbody").innerHTML = (report.tables || [])
+      .map((t) => {
+        const badge =
+          t.status === "ok" && t.parity_ok
+            ? `<span class="badge ok">已一致 ✓</span>`
+            : t.status === "ok"
+            ? `<span class="badge warn">已写入</span>`
+            : t.status === "skipped"
+            ? `<span class="badge gray">跳过</span>`
+            : `<span class="badge err" title="${esc(t.error || "")}">失败</span>`;
+        return `<tr>
+          <td><strong class="mono">${esc(t.table)}</strong>${t.created_table ? ` <span class="badge blue">新建表</span>` : ""}${t.error ? `<div class="muted" style="font-size:11px;color:var(--danger)">${esc(t.error)}</div>` : ""}</td>
+          <td class="mono">${fmtNum(t.source_before)} / ${t.target_before === null ? "无" : fmtNum(t.target_before)}</td>
+          <td class="mono">${fmtNum(t.rows_written)}</td>
+          <td class="mono">${fmtNum(t.source_after)} / ${t.target_after === null ? "无" : fmtNum(t.target_after)}</td>
+          <td class="mono">${t.duration_ms} ms</td>
+          <td>${badge}</td>
+        </tr>`;
+      })
+      .join("");
+    setMigStep(3);
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
+$("#btn-close-migrate")?.addEventListener("click", closeMigrateWizard);
+$("#btn-mig-cancel-1")?.addEventListener("click", closeMigrateWizard);
+$("#migrate-modal")?.addEventListener("click", (e) => {
+  if (e.target === $("#migrate-modal")) closeMigrateWizard();
+});
+$("#btn-mig-swap")?.addEventListener("click", () => {
+  const s = $("#mig-source-select");
+  const t = $("#mig-target-select");
+  const tmp = s.value;
+  s.value = t.value;
+  t.value = tmp;
+});
+document.querySelectorAll("[data-mig-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => setMigMode(btn.dataset.migMode));
+});
+$("#btn-mig-run-plan")?.addEventListener("click", runMigrationPlanStep);
+$("#btn-mig-back")?.addEventListener("click", () => setMigStep(1));
+$("#btn-mig-execute")?.addEventListener("click", runMigrationExecuteStep);
+$("#btn-mig-again")?.addEventListener("click", () => openMigrateWizard());
+$("#btn-mig-done")?.addEventListener("click", () => {
+  closeMigrateWizard();
+  if (studioState.workMode === "compare") openComparisonView(true);
+  else loadStudioOverview();
+});
+
 /* ==================== EVENT BINDINGS ==================== */
 
 async function connectNicePro(repoDir = "") {
@@ -2579,6 +2897,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape") {
+    if (!$("#migrate-modal")?.hidden) { closeMigrateWizard(); return; }
     if (!$("#new-project-modal")?.hidden) { closeNewProjectModal(); return; }
     if (!$("#cmdk-overlay")?.hidden) { closeCmdK(); return; }
     if (!$("#studio-add-source-card")?.hidden) { $("#studio-add-source-card").hidden = true; return; }

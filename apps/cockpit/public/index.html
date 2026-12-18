@@ -744,6 +744,139 @@
     </div>
   </div>
 
+  <!-- 3 步可视化跨库迁移向导弹窗 -->
+  <div id="migrate-modal" class="cmdk-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="mig-modal-title">
+    <div class="np-modal-dialog mig-modal-dialog">
+      <div class="np-modal-head">
+        <div>
+          <h2 id="mig-modal-title">跨数据库迁移向导</h2>
+          <p class="muted">先只读预演表结构与行数差异，确认后再按原生方言写入并自动核验</p>
+        </div>
+        <button type="button" id="btn-close-migrate" class="icon-btn" title="关闭 (Esc)" aria-label="关闭">×</button>
+      </div>
+
+      <div class="mig-stepper" role="list" aria-label="迁移步骤">
+        <div class="mig-step active" data-mig-step="1" role="listitem"><span>1</span>选择方向与模式</div>
+        <div class="mig-step-line" aria-hidden="true"></div>
+        <div class="mig-step" data-mig-step="2" role="listitem"><span>2</span>预演核对 (Dry-Run)</div>
+        <div class="mig-step-line" aria-hidden="true"></div>
+        <div class="mig-step" data-mig-step="3" role="listitem"><span>3</span>执行与自动验收</div>
+      </div>
+
+      <!-- Step 1: 选择源库、目标库与迁移模式 -->
+      <div id="mig-pane-1" class="np-modal-body">
+        <div class="mig-flow-grid">
+          <label class="np-field">
+            <span class="np-field-label">源数据库（读取）</span>
+            <select id="mig-source-select" class="input"></select>
+          </label>
+          <button type="button" id="btn-mig-swap" class="btn mig-swap-btn" title="互换源库与目标库" aria-label="互换源库与目标库">⇄</button>
+          <label class="np-field">
+            <span class="np-field-label">目标数据库（写入）</span>
+            <select id="mig-target-select" class="input"></select>
+          </label>
+        </div>
+
+        <div class="np-modal-section">
+          <div class="np-modal-sec-head">
+            <strong>迁移模式</strong>
+            <span class="np-sec-hint">不自动开启双写，不自动切换主库</span>
+          </div>
+          <div class="mig-mode-grid" role="radiogroup" aria-label="迁移模式">
+            <button type="button" class="mig-mode-card active" data-mig-mode="upsert" aria-checked="true">
+              <div class="mig-mode-head">
+                <strong>安全合并 (Upsert)</strong>
+                <span class="badge ok">推荐</span>
+              </div>
+              <p>按主键更新已有行、补齐缺失行，保留目标库原有其他记录。</p>
+            </button>
+            <button type="button" class="mig-mode-card" data-mig-mode="replace" aria-checked="false">
+              <div class="mig-mode-head">
+                <strong>清空覆盖 (Replace)</strong>
+                <span class="badge warn">高风险</span>
+              </div>
+              <p>先清空目标表再全量写入，使目标表与源表行数完全一致。</p>
+            </button>
+          </div>
+          <label class="mig-check-row">
+            <input id="mig-create-missing" type="checkbox" checked />
+            <span>目标库缺少表时，按目标方言自动建表（SQLite / PostgreSQL / libSQL / D1）</span>
+          </label>
+        </div>
+
+        <div id="mig-err-1" class="studio-err-line" hidden></div>
+      </div>
+
+      <div id="mig-foot-1" class="np-modal-foot">
+        <span class="muted" style="font-size:12px">预演阶段严格只读，不会写入任何数据</span>
+        <div class="row-gap">
+          <button type="button" id="btn-mig-cancel-1" class="btn">取消</button>
+          <button type="button" id="btn-mig-run-plan" class="btn primary">下一步：生成迁移预演 →</button>
+        </div>
+      </div>
+
+      <!-- Step 2: Dry-Run 差异核对 -->
+      <div id="mig-pane-2" class="np-modal-body" hidden>
+        <div id="mig-plan-summary" class="mig-summary-strip"></div>
+        <div id="mig-plan-warnings" class="mig-warnings-box" hidden></div>
+        <div class="mig-table-box">
+          <table class="mig-plan-table">
+            <thead>
+              <tr>
+                <th style="width:34px"><input id="mig-select-all" type="checkbox" aria-label="全选可迁移表" /></th>
+                <th>数据表</th>
+                <th>源库</th>
+                <th>目标库</th>
+                <th>差值</th>
+                <th>匹配列</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="mig-plan-tbody"></tbody>
+          </table>
+        </div>
+        <label id="mig-replace-confirm-wrap" class="mig-danger-confirm" hidden>
+          <input id="mig-confirm-replace" type="checkbox" />
+          <span id="mig-confirm-replace-text">我已确认清空目标库所选表并用源库数据覆盖</span>
+        </label>
+        <div id="mig-err-2" class="studio-err-line" hidden></div>
+      </div>
+
+      <div id="mig-foot-2" class="np-modal-foot" hidden>
+        <button type="button" id="btn-mig-back" class="btn">← 上一步</button>
+        <div class="row-gap">
+          <span id="mig-selected-hint" class="muted" style="font-size:12px"></span>
+          <button type="button" id="btn-mig-execute" class="btn primary">开始执行迁移</button>
+        </div>
+      </div>
+
+      <!-- Step 3: 执行进度与迁移后自动核验报告 -->
+      <div id="mig-pane-3" class="np-modal-body" hidden>
+        <div id="mig-result-banner" class="mig-result-banner"></div>
+        <div class="mig-table-box">
+          <table class="mig-plan-table">
+            <thead>
+              <tr>
+                <th>数据表</th>
+                <th>迁移前 (源 / 目)</th>
+                <th>写入行数</th>
+                <th>迁移后 (源 / 目)</th>
+                <th>耗时</th>
+                <th>核验</th>
+              </tr>
+            </thead>
+            <tbody id="mig-result-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="mig-foot-3" class="np-modal-foot" hidden>
+        <button type="button" id="btn-mig-again" class="btn">继续迁移其他库</button>
+        <button type="button" id="btn-mig-done" class="btn primary">完成并刷新对比矩阵</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Ctrl+K 全局命令面板 -->
   <div id="cmdk-overlay" class="cmdk-overlay" hidden role="dialog" aria-modal="true" aria-label="快速命令与跳转">
     <div class="cmdk-dialog">

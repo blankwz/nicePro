@@ -80,7 +80,11 @@ describe("apps/cockpit multi-DB visualization & studio API", () => {
         INSERT INTO prompt_runs VALUES ('r1', 'p1', 'ok');
       `);
       if (idx === 1) {
-        db.exec(`INSERT INTO prompts VALUES ('p3', 'Extra In Replica', 'active', '', '{}');`);
+        db.exec(`
+          INSERT INTO prompts VALUES ('p3', 'Extra In Replica', 'active', 'REPLICA_RAW_SECRET', '{}');
+          CREATE TABLE extra_tags (item_id TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY (item_id, tag));
+          INSERT INTO extra_tags VALUES ('p1', 'sql'), ('p3', 'replica');
+        `);
       }
       db.close();
     }
@@ -357,6 +361,85 @@ describe("apps/cockpit multi-DB visualization & studio API", () => {
     expect(runsCmp.counts["profile:sqlite-main"]).toBe(1);
     expect(runsCmp.counts["manual:sqlite-replica"]).toBe(1);
     expect(runsCmp.consistent).toBe(true);
+
+    // 8b. Cross-DB migration wizard: reject HTTP API, require confirm_replace, dry-run plan, upsert + create composite-PK table, verify raw un-redacted preservation & replace mode
+    const badHttpPlan = await app.request("/api/projects/prompts-vault/studio/migrate/plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: "nicepro_http",
+        target_id: "profile:sqlite-main",
+      }),
+    });
+    expect(badHttpPlan.status).toBe(400);
+
+    const planRes = await app.request("/api/projects/prompts-vault/studio/migrate/plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: "manual:sqlite-replica",
+        target_id: "profile:sqlite-main",
+        mode: "upsert",
+        create_missing_tables: true,
+      }),
+    });
+    expect(planRes.status).toBe(200);
+    const planJson = (await planRes.json()) as any;
+    const promptsPlan = planJson.plan.tables.find((t: any) => t.table === "prompts");
+    const tagsPlan = planJson.plan.tables.find((t: any) => t.table === "extra_tags");
+    expect(promptsPlan.status).toBe("ready");
+    expect(promptsPlan.delta).toBe(1);
+    expect(tagsPlan.status).toBe("will_create");
+    expect(tagsPlan.pk_columns).toEqual(["item_id", "tag"]);
+
+    // Replace without confirm_replace must be rejected
+    const badReplace = await app.request("/api/projects/prompts-vault/studio/migrate/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: "manual:sqlite-replica",
+        target_id: "profile:sqlite-main",
+        tables: ["prompts"],
+        mode: "replace",
+      }),
+    });
+    expect(badReplace.status).toBe(400);
+
+    // Execute upsert + auto-create missing composite-PK table
+    const execRes = await app.request("/api/projects/prompts-vault/studio/migrate/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: "manual:sqlite-replica",
+        target_id: "profile:sqlite-main",
+        tables: ["prompts", "extra_tags"],
+        mode: "upsert",
+        create_missing_tables: true,
+      }),
+    });
+    expect(execRes.status).toBe(200);
+    const execJson = (await execRes.json()) as any;
+    expect(execJson.ok).toBe(true);
+    expect(execJson.report.overall_parity_ok).toBe(true);
+    expect(execJson.report.total_rows_written).toBe(5);
+
+    // Verify raw secret column was copied faithfully (NOT overwritten with "[已脱敏]")
+    const verifyDb = new DatabaseSync(dbMainPath, { readOnly: true });
+    try {
+      const p3Row = verifyDb.prepare("SELECT encrypted_secrets FROM prompts WHERE id = 'p3'").get() as {
+        encrypted_secrets: string;
+      };
+      expect(p3Row.encrypted_secrets).toBe("REPLICA_RAW_SECRET");
+      const tagCnt = verifyDb.prepare("SELECT COUNT(*) AS c FROM extra_tags").get() as { c: number };
+      expect(tagCnt.c).toBe(2);
+    } finally {
+      verifyDb.close();
+    }
+
+    // Re-compare should now show prompts consistent (3 === 3) and extra_tags consistent (2 === 2)
+    const cmpAfter = (await (await app.request("/api/projects/prompts-vault/studio/compare?refresh=1")).json()) as any;
+    expect(cmpAfter.tables.find((t: any) => t.name === "prompts").consistent).toBe(true);
+    expect(cmpAfter.tables.find((t: any) => t.name === "extra_tags").consistent).toBe(true);
 
     // 9. Query nicePro HTTP view with redaction
     const httpRes = await app.request("/api/projects/prompts-vault/studio/query", {

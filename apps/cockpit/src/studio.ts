@@ -32,6 +32,11 @@ import {
   validateManualDbSourceInput,
   type StudioDataSource,
 } from "./studio-engines.js";
+import {
+  executeCrossDbMigration,
+  planCrossDbMigration,
+  type MigrationMode,
+} from "./studio-migrate.js";
 
 export { isReadOnlySql };
 
@@ -747,6 +752,62 @@ export function registerStudioRoutes(app: Hono): void {
     const forceRefresh = c.req.query("refresh") === "1";
     const comparison = await compareProjectSources(project, { forceRefresh });
     return c.json({ ok: true, project_id: project.id, ...comparison });
+  });
+
+  /* ---- 跨数据库迁移预演（Dry-Run，严格只读） ---- */
+  app.post("/api/projects/:id/studio/migrate/plan", async (c) => {
+    const project = getProjectById(c.req.param("id"));
+    if (!project) return c.json({ ok: false, error: "项目不存在" }, 404);
+    const body = await c.req
+      .json<{
+        source_id?: string;
+        target_id?: string;
+        mode?: MigrationMode;
+        create_missing_tables?: boolean;
+        tables?: string[];
+      }>()
+      .catch(() => ({} as Record<string, undefined>));
+    try {
+      const plan = await planCrossDbMigration(project, {
+        source_id: String(body.source_id || ""),
+        target_id: String(body.target_id || ""),
+        mode: body.mode,
+        create_missing_tables: body.create_missing_tables,
+        tables: Array.isArray(body.tables) ? body.tables.map(String) : undefined,
+      });
+      return c.json({ ok: true, plan });
+    } catch (err) {
+      return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  /* ---- 跨数据库迁移执行（需明确选择表与模式，完成后自动回验） ---- */
+  app.post("/api/projects/:id/studio/migrate/execute", async (c) => {
+    const project = getProjectById(c.req.param("id"));
+    if (!project) return c.json({ ok: false, error: "项目不存在" }, 404);
+    const body = await c.req
+      .json<{
+        source_id?: string;
+        target_id?: string;
+        tables?: string[];
+        mode?: MigrationMode;
+        create_missing_tables?: boolean;
+        confirm_replace?: boolean;
+      }>()
+      .catch(() => ({} as Record<string, undefined>));
+    try {
+      const report = await executeCrossDbMigration(project, {
+        source_id: String(body.source_id || ""),
+        target_id: String(body.target_id || ""),
+        tables: Array.isArray(body.tables) ? body.tables.map(String) : [],
+        mode: body.mode,
+        create_missing_tables: body.create_missing_tables,
+        confirm_replace: Boolean(body.confirm_replace),
+      });
+      return c.json({ ok: report.ok, report });
+    } catch (err) {
+      return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+    }
   });
 
   /* ---- Data Studio 统一查询（支持按表浏览 / 视图 / 自定义只读 SQL / nicePro HTTP） ---- */
