@@ -201,6 +201,19 @@
               </div>
               <button type="button" id="btn-studio-refresh" class="icon-btn" title="刷新当前查询" aria-label="刷新">↻</button>
 
+              <details class="more-menu" id="studio-cols-menu" hidden>
+                <summary class="btn sm" id="studio-cols-summary" title="显示或隐藏数据列、重置列宽">列 ▾</summary>
+                <div class="more-popover cols-popover">
+                  <div class="more-group-label" style="display:flex;justify-content:space-between;align-items:center">
+                    <span>显示列</span>
+                    <button type="button" class="tour-link-btn" id="btn-studio-cols-show-all" style="font-size:11px">全部显示</button>
+                  </div>
+                  <div id="studio-cols-list" class="cols-list"></div>
+                  <div class="more-sep"></div>
+                  <button type="button" class="more-item" id="btn-studio-cols-reset-width">重置全部列宽</button>
+                </div>
+              </details>
+
               <details class="more-menu" id="studio-table-more">
                 <summary class="icon-btn" title="导出与选项" aria-label="导出与选项">⋯</summary>
                 <div class="more-popover">
@@ -977,6 +990,19 @@
         </div>
       </div>
     </div>
+  </div>
+
+  <!-- 单元格右键上下文菜单 -->
+  <div id="studio-cell-ctx" class="cell-ctx-menu" role="menu" hidden>
+    <div id="studio-cell-ctx-head" class="cell-ctx-head mono"></div>
+    <button type="button" class="cell-ctx-item" data-ctx-act="filter" role="menuitem">按此值筛选当前表</button>
+    <button type="button" class="cell-ctx-item" data-ctx-act="sql-filter" role="menuitem">用 SQL 精确筛选此值</button>
+    <div class="more-sep"></div>
+    <button type="button" class="cell-ctx-item" data-ctx-act="copy-cell" role="menuitem">复制单元格值</button>
+    <button type="button" class="cell-ctx-item" data-ctx-act="copy-insert" role="menuitem">复制整行为 INSERT SQL</button>
+    <button type="button" class="cell-ctx-item" data-ctx-act="copy-json" role="menuitem">复制整行 JSON</button>
+    <div class="more-sep"></div>
+    <button type="button" class="cell-ctx-item" data-ctx-act="hide-col" role="menuitem">隐藏此列</button>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

@@ -121,6 +121,7 @@ const CLI_HELP = {
     "nicepro migrate import --state <file> --profile <targetId> --bundle <dir> [--checkpoint <file>] [--resume] [--init-schema] [--files-dir <dir>]",
     "nicepro backup --state <file> --profile <id> --out <dir> [--keep <n>] [--files-dir <dir>]",
     "nicepro serve --config <deploy.json> [--dev]",
+    "nicepro cockpit [--port 8788] [--open]",
     "nicepro init <appId> [--dir applications/<appId>]",
     "nicepro gen client --app <appId> --out <file.ts>",
   ],
@@ -1241,9 +1242,10 @@ export async function runCliAsync(argv: readonly string[], deps: CliAsyncDeps = 
     }
   }
 
-  // `nicepro cockpit [--port 8788]`
+  // `nicepro cockpit [--port 8788] [--open]`
   if (cmd === "cockpit") {
     const portRaw = getFlagValue(argv, "--port");
+    const open = hasFlag(argv, "--open") || hasFlag(argv, "-o");
     let port: number | undefined;
     if (portRaw !== undefined) {
       port = Number.parseInt(portRaw, 10);
@@ -1255,7 +1257,22 @@ export async function runCliAsync(argv: readonly string[], deps: CliAsyncDeps = 
       }
     }
     try {
-      const running = await startCockpitServer(port !== undefined ? { port } : {});
+      const running = await startCockpitServer({
+        ...(port !== undefined ? { port } : {}),
+        open,
+      });
+      if (running.alreadyRunning) {
+        return {
+          exitCode: 0,
+          output: {
+            command: "cockpit",
+            ok: true,
+            alreadyRunning: true,
+            url: running.url,
+            opened: open,
+          },
+        };
+      }
       await new Promise<void>((resolve) => {
         const shutdown = async () => {
           await running.close().catch(() => undefined);

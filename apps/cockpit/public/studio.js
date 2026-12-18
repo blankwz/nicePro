@@ -6,6 +6,145 @@ import { startTour } from "./tour.js";
 const SENSITIVE_COL_RE = /secret|encrypted|password|passwd|token_hash|private_key|api_key|credential/i;
 const SQL_HIST_KEY = "nicepro-studio-sql-history-v1";
 const SIDEBAR_WIDTH_KEY = "nicepro-studio-sidebar-width";
+const GRID_PREFS_KEY = "nicepro-studio-grid-prefs-v1";
+
+function loadAllGridPrefs() {
+  try {
+    const raw = localStorage.getItem(GRID_PREFS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function getCurrentGridPrefKey() {
+  const projId = state.activeProject?.id || "default";
+  const srcId = studioState.activeSourceId || "src";
+  const target = studioState.activeTable || studioState.activeViewId || "sql";
+  return `${projId}|${srcId}|${target}`;
+}
+
+function getGridPref(key) {
+  const all = loadAllGridPrefs();
+  const entry = all[key];
+  return {
+    hidden: Array.isArray(entry?.hidden) ? entry.hidden : [],
+    widths: entry?.widths && typeof entry.widths === "object" ? entry.widths : {},
+  };
+}
+
+function saveGridPref(key, patch) {
+  try {
+    const all = loadAllGridPrefs();
+    const cur = getGridPref(key);
+    all[key] = {
+      hidden: patch.hidden !== undefined ? patch.hidden : cur.hidden,
+      widths: patch.widths !== undefined ? patch.widths : cur.widths,
+    };
+    // 最多保留最近 60 张表的列偏好
+    const keys = Object.keys(all);
+    if (keys.length > 60) delete all[keys[0]];
+    localStorage.setItem(GRID_PREFS_KEY, JSON.stringify(all));
+  } catch {}
+}
+
+function formatSqlLiteral(val) {
+  if (val === null || val === undefined) return "NULL";
+  if (typeof val === "number" && Number.isFinite(val)) return String(val);
+  if (typeof val === "boolean") return val ? "TRUE" : "FALSE";
+  const str = typeof val === "object" ? JSON.stringify(val) : String(val);
+  return `'${str.replace(/'/g, "''")}'`;
+}
+
+function buildInsertSqlForRow(tableName, row, cols) {
+  const safeTable = `"${String(tableName || "table_name").replace(/"/g, '""')}"`;
+  const usableCols = cols.filter((c) => row[c] !== "[已脱敏]");
+  const colList = usableCols.map((c) => `"${c.replace(/"/g, '""')}"`).join(", ");
+  const valList = usableCols.map((c) => formatSqlLiteral(row[c])).join(", ");
+  return `INSERT INTO ${safeTable} (${colList}) VALUES (${valList});`;
+}
+
+let activeCellCtx = null;
+
+function closeCellContextMenu() {
+  const menu = $("#studio-cell-ctx");
+  if (menu) menu.hidden = true;
+  activeCellCtx = null;
+}
+
+function openCellContextMenu(e, row, colName, allCols) {
+  const menu = $("#studio-cell-ctx");
+  if (!menu) return;
+  e.preventDefault();
+  closeTopMenus();
+  const val = row[colName];
+  const src = getActiveSource();
+  const isSqlTable = Boolean(src?.category === "sql" && studioState.activeTable);
+  activeCellCtx = { row, colName, val, allCols };
+
+  const head = $("#studio-cell-ctx-head");
+  if (head) head.textContent = `${colName} = ${formatShortPlain(val)}`;
+
+  const sqlBtn = menu.querySelector('[data-ctx-act="sql-filter"]');
+  if (sqlBtn) sqlBtn.disabled = !isSqlTable;
+  const hideBtn = menu.querySelector('[data-ctx-act="hide-col"]');
+  if (hideBtn) hideBtn.disabled = allCols.length <= 1;
+
+  menu.hidden = false;
+  const rect = menu.getBoundingClientRect();
+  const x = Math.min(window.innerWidth - rect.width - 10, Math.max(8, e.clientX));
+  const y = Math.min(window.innerHeight - rect.height - 10, Math.max(8, e.clientY));
+  menu.style.left = `${x}px`;
+  menu.style.top = `${y}px`;
+}
+
+function syncColsPickerUi(cols) {
+  const menu = $("#studio-cols-menu");
+  const summary = $("#studio-cols-summary");
+  const list = $("#studio-cols-list");
+  if (!menu || !list) return;
+  const isTableGrid = Boolean(
+    (studioState.workMode === "sql" || (studioState.workMode === "data" && studioState.layout === "table")) &&
+      cols &&
+      cols.length > 0
+  );
+  menu.hidden = !isTableGrid;
+  if (!isTableGrid) return;
+
+  const prefKey = getCurrentGridPrefKey();
+  const pref = getGridPref(prefKey);
+  const hiddenSet = new Set(pref.hidden);
+  const visibleCount = cols.filter((c) => !hiddenSet.has(c)).length;
+  if (summary) {
+    summary.textContent = hiddenSet.size > 0 ? `列 (${visibleCount}/${cols.length}) ▾` : "列 ▾";
+  }
+
+  list.innerHTML = cols
+    .map(
+      (c) =>
+        `<label class="cols-item"><input type="checkbox" data-toggle-col="${esc(c)}" ${hiddenSet.has(c) ? "" : "checked"} /><span class="mono">${esc(c)}</span></label>`
+    )
+    .join("");
+  list.onchange = (e) => {
+    const cb = e.target.closest("[data-toggle-col]");
+    if (!cb) return;
+    const col = cb.dataset.toggleCol;
+    const nextHidden = new Set(getGridPref(prefKey).hidden);
+    if (cb.checked) {
+      nextHidden.delete(col);
+    } else {
+      const remaining = cols.filter((c) => c !== col && !nextHidden.has(c)).length;
+      if (remaining < 1) {
+        cb.checked = true;
+        return toast("至少保留 1 列显示");
+      }
+      nextHidden.add(col);
+    }
+    saveGridPref(prefKey, { hidden: [...nextHidden] });
+    renderDataResult(studioState.lastResult);
+  };
+}
 
 /* ==================== PERFORMANCE: BOUNDED CLIENT LRU CACHE & PREFETCH ==================== */
 
@@ -442,6 +581,10 @@ function syncToolbarControls() {
 
   const styleGroup = $("#studio-view-style-group");
   if (styleGroup) styleGroup.hidden = studioState.workMode !== "data";
+  const colsMenu = $("#studio-cols-menu");
+  if (colsMenu && !(studioState.workMode === "sql" || (studioState.workMode === "data" && studioState.layout === "table"))) {
+    colsMenu.hidden = true;
+  }
 
   const canEditTable = Boolean(
     studioState.workMode === "data" &&
@@ -1700,26 +1843,84 @@ function renderDataResult(result) {
   const badgeField = view.badge_field || cols.find((c) => c !== statusField && /type|source|category|actor|auth_type/i.test(c));
 
   if (studioState.workMode === "sql" || studioState.layout === "table") {
-    const useCols = cols.slice(0, 12);
+    const prefKey = getCurrentGridPrefKey();
+    const pref = getGridPref(prefKey);
+    const hiddenSet = new Set(pref.hidden);
+    let useCols = cols.filter((c) => !hiddenSet.has(c));
+    if (!useCols.length) useCols = cols.slice(0, 12);
+    // 宽表未手动定制时默认展示全部可横向滚动列（最多 24 列，避免极端超宽卡顿），其余可在「列 ▾」勾选
+    if (pref.hidden.length === 0 && useCols.length > 24) {
+      useCols = useCols.slice(0, 24);
+    }
+    syncColsPickerUi(cols);
+
     const canSort = studioState.workMode === "data" && studioState.activeItemType === "table";
     const rowStart = (studioState.page - 1) * studioState.limit;
     const wrap = document.createElement("div");
     wrap.className = "db-grid-wrap";
+
+    const widthStyle = (c) => {
+      const w = pref.widths[c];
+      return w && w >= 60 && w <= 720 ? ` style="width:${w}px;min-width:${w}px;max-width:${w}px"` : "";
+    };
 
     const headHtml = `<th class="col-idx" aria-label="行号">#</th>${useCols
       .map((c) => {
         const meta = colMetaMap.get(c);
         const sorted = canSort && studioState.sortCol === c;
         const arrow = sorted ? (studioState.sortDir === "ASC" ? " ↑" : " ↓") : "";
-        return `<th class="${canSort ? "sortable" : ""}${sorted ? " sorted" : ""}" data-sort-col="${esc(c)}" title="${canSort ? `点击按 ${esc(c)} 排序` : esc(c)}"><span>${esc(c)}</span>${meta?.pk ? `<em class="col-pk">PK</em>` : meta?.type ? `<em class="col-type">${esc(meta.type)}</em>` : ""}${arrow ? `<em class="col-sort-ico">${arrow}</em>` : ""}</th>`;
+        return `<th class="${canSort ? "sortable" : ""}${sorted ? " sorted" : ""}" data-sort-col="${esc(c)}" data-col-name="${esc(c)}"${widthStyle(c)} title="${canSort ? `点击按 ${esc(c)} 排序 · 拖动右缘调整列宽` : `${esc(c)} · 拖动右缘调整列宽`}"><span>${esc(c)}</span>${meta?.pk ? `<em class="col-pk">PK</em>` : meta?.type ? `<em class="col-type">${esc(meta.type)}</em>` : ""}${arrow ? `<em class="col-sort-ico">${arrow}</em>` : ""}<span class="col-resizer" data-resize-col="${esc(c)}" aria-hidden="true"></span></th>`;
       })
       .join("")}`;
 
     wrap.innerHTML = `<table class="db-data-table"><thead><tr>${headHtml}</tr></thead><tbody></tbody></table>`;
 
+    let justResizedCol = false;
+    wrap.querySelectorAll(".col-resizer").forEach((handle) => {
+      handle.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const colName = handle.dataset.resizeCol;
+        const th = handle.closest("th");
+        if (!th || !colName) return;
+        const startX = e.clientX;
+        const startW = Math.round(th.getBoundingClientRect().width);
+        let finalW = startW;
+        handle.classList.add("dragging");
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+
+        const onMove = (ev) => {
+          finalW = Math.max(70, Math.min(640, startW + Math.round(ev.clientX - startX)));
+          th.style.width = `${finalW}px`;
+          th.style.minWidth = `${finalW}px`;
+          th.style.maxWidth = `${finalW}px`;
+          wrap.querySelectorAll(`td[data-col="${CSS.escape(colName)}"]`).forEach((td) => {
+            td.style.width = `${finalW}px`;
+            td.style.minWidth = `${finalW}px`;
+            td.style.maxWidth = `${finalW}px`;
+          });
+        };
+        const onUp = () => {
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+          handle.classList.remove("dragging");
+          document.body.style.cursor = "";
+          document.body.style.userSelect = "";
+          justResizedCol = true;
+          setTimeout(() => { justResizedCol = false; }, 120);
+          const curWidths = { ...getGridPref(prefKey).widths, [colName]: finalW };
+          saveGridPref(prefKey, { widths: curWidths });
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      });
+    });
+
     if (canSort) {
       wrap.querySelectorAll("th[data-sort-col]").forEach((th) => {
-        th.onclick = () => {
+        th.onclick = (e) => {
+          if (justResizedCol || e.target.closest(".col-resizer")) return;
           const col = th.dataset.sortCol;
           if (studioState.sortCol === col) {
             if (studioState.sortDir === "DESC") studioState.sortDir = "ASC";
@@ -1744,7 +1945,7 @@ function renderDataResult(result) {
               isStatus: c === statusField,
               isTime: c === timeField,
             });
-            return `<td data-col="${esc(c)}" title="${esc(formatShortPlain(val))}（双击复制）">${html}<button type="button" class="cell-copy-btn" data-copy-col="${esc(c)}" title="复制此格" aria-label="复制">⧉</button></td>`;
+            return `<td data-col="${esc(c)}"${widthStyle(c)} title="${esc(formatShortPlain(val))}（双击复制 · 右键更多）">${html}<button type="button" class="cell-copy-btn" data-copy-col="${esc(c)}" title="复制此格" aria-label="复制">⧉</button></td>`;
           })
           .join("");
         return `<tr class="clickable${idx === studioState.inspectedRowIndex ? " selected" : ""}" data-row-idx="${idx}"><td class="col-idx mono">${rowStart + idx + 1}</td>${cellsHtml}</tr>`;
@@ -1753,6 +1954,7 @@ function renderDataResult(result) {
     tbody.innerHTML = trsHtml;
 
     tbody.onclick = (e) => {
+      closeCellContextMenu();
       const tr = e.target.closest("tr[data-row-idx]");
       if (!tr) return;
       const idx = Number(tr.dataset.rowIdx);
@@ -1782,11 +1984,20 @@ function renderDataResult(result) {
       const parsed = parseMaybeJson(v);
       copyText(parsed !== null ? JSON.stringify(parsed, null, 2) : (v ?? ""), ` ${colName}`);
     };
+    tbody.oncontextmenu = (e) => {
+      const tr = e.target.closest("tr[data-row-idx]");
+      const td = e.target.closest("td[data-col]");
+      if (!tr || !td) return;
+      const row = rows[Number(tr.dataset.rowIdx)];
+      if (!row) return;
+      openCellContextMenu(e, row, td.dataset.col, cols);
+    };
 
     canvas.textContent = "";
     canvas.append(wrap);
     return;
   }
+  syncColsPickerUi([]);
 
   if (studioState.layout === "timeline") {
     const pad = document.createElement("div");
@@ -3908,6 +4119,57 @@ $("#studio-sql-input")?.addEventListener("keydown", (e) => {
   }
 });
 
+$("#btn-studio-cols-show-all")?.addEventListener("click", () => {
+  saveGridPref(getCurrentGridPrefKey(), { hidden: [] });
+  renderDataResult(studioState.lastResult);
+  toast("已恢复显示全部列");
+});
+$("#btn-studio-cols-reset-width")?.addEventListener("click", () => {
+  saveGridPref(getCurrentGridPrefKey(), { widths: {} });
+  closeTopMenus();
+  renderDataResult(studioState.lastResult);
+  toast("已重置全部列宽");
+});
+$("#studio-cell-ctx")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-ctx-act]");
+  if (!btn || btn.disabled || !activeCellCtx) return;
+  const { row, colName, val, allCols } = activeCellCtx;
+  const act = btn.dataset.ctxAct;
+  closeCellContextMenu();
+  if (act === "filter") {
+    const str = val === null || val === undefined ? "" : String(val);
+    if (!str || str === "[已脱敏]") return toast("该值无法用于关键字筛选");
+    $("#studio-search").value = str;
+    syncToolbarControls();
+    rerunCurrent();
+  } else if (act === "sql-filter") {
+    if (!studioState.activeTable) return;
+    const safeTbl = `"${studioState.activeTable.replace(/"/g, '""')}"`;
+    const safeCol = `"${colName.replace(/"/g, '""')}"`;
+    const cond = val === null || val === undefined ? `${safeCol} IS NULL` : `${safeCol} = ${formatSqlLiteral(val)}`;
+    $("#studio-sql-input").value = `SELECT *\nFROM ${safeTbl}\nWHERE ${cond}\nLIMIT 50;`;
+    studioState.workMode = "sql";
+    syncToolbarControls();
+    runStudioSql();
+  } else if (act === "copy-cell") {
+    const parsed = parseMaybeJson(val);
+    copyText(parsed !== null ? JSON.stringify(parsed, null, 2) : (val ?? ""), ` ${colName}`);
+  } else if (act === "copy-insert") {
+    copyText(buildInsertSqlForRow(studioState.activeTable || "table", row, allCols), " INSERT SQL");
+  } else if (act === "copy-json") {
+    copyText(JSON.stringify(row, null, 2), " 整行 JSON");
+  } else if (act === "hide-col") {
+    const prefKey = getCurrentGridPrefKey();
+    const nextHidden = new Set(getGridPref(prefKey).hidden);
+    const remaining = allCols.filter((c) => c !== colName && !nextHidden.has(c)).length;
+    if (remaining < 1) return toast("至少保留 1 列显示");
+    nextHidden.add(colName);
+    saveGridPref(prefKey, { hidden: [...nextHidden] });
+    renderDataResult(studioState.lastResult);
+    toast(`已隐藏列 ${colName}（可在工具栏「列 ▾」恢复）`);
+  }
+});
+
 $("#btn-studio-export-csv")?.addEventListener("click", () => { closeTopMenus(); exportCurrentRows("csv"); });
 $("#btn-studio-export-json")?.addEventListener("click", () => { closeTopMenus(); exportCurrentRows("json"); });
 $("#btn-studio-open-d1-edit")?.addEventListener("click", () => { closeTopMenus(); switchTab("d1"); });
@@ -4046,6 +4308,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape") {
+    if (!$("#studio-cell-ctx")?.hidden) { closeCellContextMenu(); return; }
     if (!$("#migrate-modal")?.hidden) { closeMigrateWizard(); return; }
     if (!$("#new-project-modal")?.hidden) { closeNewProjectModal(); return; }
     if (!$("#cmdk-overlay")?.hidden) { closeCmdK(); return; }
@@ -4114,6 +4377,9 @@ $("#btn-studio-mcp")?.addEventListener("click", async () => {
 });
 
 document.addEventListener("click", (e) => {
+  if (!$("#studio-cell-ctx")?.hidden && !$("#studio-cell-ctx").contains(e.target)) {
+    closeCellContextMenu();
+  }
   document.querySelectorAll("details.more-menu[open]").forEach((d) => {
     if (!d.contains(e.target)) d.open = false;
   });

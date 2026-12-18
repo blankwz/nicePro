@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -82,6 +83,10 @@ app.onError((err, c) => {
 });
 
 /* ==================== ACCOUNT ==================== */
+
+app.get("/api/cockpit/health", (c) =>
+  c.json({ ok: true, service: "nicepro-cockpit", port: activePort })
+);
 
 app.get("/api/account", async (c) => {
   const creds = await getCredentials();
@@ -251,18 +256,78 @@ registerStudioRoutes(app);
 // 绝对路径定位 public/，与 data/ 一致地不依赖启动 cwd。
 app.use("/*", serveStatic({ root: path.join(PROJECT_ROOT, "public") }));
 
-export function startCockpitServer(options: { port?: number } = {}): Promise<{
+export function openBrowserUrl(url: string): boolean {
+  if (!/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(url)) {
+    return false;
+  }
+  try {
+    const child =
+      process.platform === "win32"
+        ? spawn("cmd.exe", ["/c", "start", "", url], { detached: true, stdio: "ignore", windowsHide: true })
+        : process.platform === "darwin"
+        ? spawn("open", [url], { detached: true, stdio: "ignore" })
+        : spawn("xdg-open", [url], { detached: true, stdio: "ignore" });
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function probeRunningCockpit(port: number): Promise<boolean> {
+  try {
+    const resp = await fetch(`http://127.0.0.1:${port}/api/cockpit/health`, {
+      signal: AbortSignal.timeout(1200),
+    });
+    if (!resp.ok) return false;
+    const data = (await resp.json().catch(() => null)) as { ok?: boolean; service?: string } | null;
+    return Boolean(data?.ok && data.service === "nicepro-cockpit");
+  } catch {
+    return false;
+  }
+}
+
+export function startCockpitServer(
+  options: { port?: number; open?: boolean; reuseRunning?: boolean } = {}
+): Promise<{
   port: number;
   url: string;
+  alreadyRunning: boolean;
   close: () => Promise<void>;
 }> {
   const listenPort = options.port ?? activePort;
+  const url = `http://127.0.0.1:${listenPort}`;
   activePort = listenPort;
   return new Promise((resolve, reject) => {
     const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: listenPort });
     const onError = (err: NodeJS.ErrnoException) => {
       if (err.code === "EADDRINUSE") {
-        reject(new Error(`端口 ${listenPort} 已被占用，请改用 --port <其他端口> 启动（例如 pnpm nicepro cockpit --port 8789）`));
+        if (options.reuseRunning !== false) {
+          void probeRunningCockpit(listenPort).then((isCockpit) => {
+            if (isCockpit) {
+              console.log(`[nicepro/cockpit] 检测到本地工作台已在运行：${url}`);
+              if (options.open) openBrowserUrl(url);
+              resolve({
+                port: listenPort,
+                url,
+                alreadyRunning: true,
+                close: async () => {},
+              });
+            } else {
+              reject(
+                new Error(
+                  `端口 ${listenPort} 已被其他进程占用，请改用 --port <其他端口> 启动（例如 pnpm nicepro cockpit --port 8789）`
+                )
+              );
+            }
+          });
+          return;
+        }
+        reject(
+          new Error(
+            `端口 ${listenPort} 已被占用，请改用 --port <其他端口> 启动（例如 pnpm nicepro cockpit --port 8789）`
+          )
+        );
       } else {
         reject(err);
       }
@@ -270,11 +335,12 @@ export function startCockpitServer(options: { port?: number } = {}): Promise<{
     server.once("error", onError);
     server.once("listening", () => {
       server.off("error", onError);
-      const url = `http://127.0.0.1:${listenPort}`;
       console.log(`[nicepro/cockpit] 本地 Cloudflare & nicePro 运维工作台已启动：${url}`);
+      if (options.open) openBrowserUrl(url);
       resolve({
         port: listenPort,
         url,
+        alreadyRunning: false,
         close: () => {
           closeAllStudioPools();
           return new Promise<void>((res, rej) => {
@@ -299,7 +365,8 @@ function isExecutedAsMain(): boolean {
 }
 
 if (isExecutedAsMain()) {
-  startCockpitServer().catch((err) => {
+  const open = process.argv.includes("--open") || process.argv.includes("-o");
+  startCockpitServer({ open }).catch((err) => {
     console.error(`[nicepro/cockpit] 启动失败：${err instanceof Error ? err.message : String(err)}`);
     process.exitCode = 1;
   });

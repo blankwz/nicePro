@@ -1710,6 +1710,101 @@ html[data-theme="v3"] .db-seg-btn.active { color: #090b0e; }
   .mig-mode-grid { grid-template-columns: 1fr; }
 }
 
+/* Grid Column Picker, Column Resizer & Cell Context Menu */
+.cols-popover {
+  min-width: 210px;
+  max-width: 260px;
+}
+.cols-list {
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0;
+}
+.cols-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+.cols-item:hover {
+  background: var(--surface-2);
+}
+.cols-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.db-data-table th {
+  position: sticky;
+  top: 0;
+}
+.col-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 3;
+}
+.col-resizer:hover,
+.col-resizer.dragging {
+  background: var(--accent);
+  opacity: 0.65;
+}
+.cell-ctx-menu {
+  position: fixed;
+  z-index: 160;
+  min-width: 205px;
+  padding: 5px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cell-ctx-head {
+  padding: 5px 9px 6px;
+  font-size: 11px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 3px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cell-ctx-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.cell-ctx-item:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.cell-ctx-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* ER Diagram & In-place Table/Column Chinese Notes */
 .schema-doc-editor {
   margin-bottom: 14px;
