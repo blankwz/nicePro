@@ -1,0 +1,336 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { Hono } from "hono";
+
+let tmpHome = "";
+let mockServer: http.Server | null = null;
+let mockUrl = "";
+
+describe("apps/cockpit multi-DB visualization & studio API", () => {
+  beforeAll(async () => {
+    tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "nicepro-cockpit-multidb-"));
+    process.env.CF_COCKPIT_HOME = tmpHome;
+
+    mockServer = http.createServer((req, res) => {
+      res.setHeader("Content-Type", "application/json");
+      if (req.url === "/health") {
+        res.end(JSON.stringify({ ok: true, status: "healthy" }));
+        return;
+      }
+      if (req.url === "/ready") {
+        res.end(JSON.stringify({ ok: true, ready: true, provider: "sqlite" }));
+        return;
+      }
+      if (req.url === "/api/prompts") {
+        res.end(
+          JSON.stringify({
+            prompts: [
+              { id: "p1", title: "SQL Reviewer", category: "dev", encrypted_secrets: "DO_NOT_LEAK" },
+              { id: "p2", title: "Release Notes", category: "ops", encrypted_secrets: "" },
+            ],
+          }),
+        );
+        return;
+      }
+      res.statusCode = 404;
+      res.end(JSON.stringify({ error: "not found" }));
+    });
+    await new Promise<void>((resolve) => mockServer!.listen(0, "127.0.0.1", resolve));
+    const port = (mockServer.address() as { port: number }).port;
+    mockUrl = `http://127.0.0.1:${port}`;
+  });
+
+  afterAll(async () => {
+    if (mockServer) {
+      await new Promise<void>((resolve) => mockServer!.close(() => resolve()));
+    }
+    delete process.env.CF_COCKPIT_HOME;
+    if (tmpHome && fs.existsSync(tmpHome)) {
+      fs.rmSync(tmpHome, { recursive: true, force: true });
+    }
+  });
+
+  it("discovers multi-DB console-state profiles, deduplicates views, separates SQL vs HTTP, and rejects plaintext secrets", async () => {
+    const store = await import("../../apps/cockpit/src/store.js");
+    const { registerStudioRoutes } = await import("../../apps/cockpit/src/studio.js");
+    const { stripSourceSuffix, isReadOnlySql } = await import("../../apps/cockpit/src/studio-engines.js");
+
+    expect(stripSourceSuffix("正式馆藏库 (Cloudflare D1)")).toBe("正式馆藏库");
+    expect(stripSourceSuffix("提示词模板库 (实时 API)")).toBe("提示词模板库");
+    expect(isReadOnlySql("SELECT * FROM items LIMIT 5;")).toBe(true);
+    expect(isReadOnlySql("DELETE FROM items")).toBe(false);
+    expect(isReadOnlySql("SELECT 1; DROP TABLE items")).toBe(false);
+
+    // 1. Prepare two SQLite databases + console-state.json containing SQLite + PG + libSQL + D1 Binding
+    const dbMainPath = path.join(tmpHome, "main.sqlite");
+    const dbReplicaPath = path.join(tmpHome, "replica.sqlite");
+    for (const [idx, dbPath] of [dbMainPath, dbReplicaPath].entries()) {
+      const db = new DatabaseSync(dbPath);
+      db.exec(`
+        CREATE TABLE prompts (id TEXT PRIMARY KEY, title TEXT NOT NULL, status TEXT, encrypted_secrets TEXT, payload TEXT);
+        CREATE TABLE prompt_runs (id TEXT PRIMARY KEY, prompt_id TEXT, status TEXT);
+        INSERT INTO prompts VALUES ('p1', 'SQL Reviewer', 'active', 'TOP_SECRET', '{"tags":["sql","review"]}');
+        INSERT INTO prompts VALUES ('p2', 'Doc Writer', 'draft', '', '{"tags":["docs"]}');
+        INSERT INTO prompt_runs VALUES ('r1', 'p1', 'ok');
+      `);
+      if (idx === 1) {
+        db.exec(`INSERT INTO prompts VALUES ('p3', 'Extra In Replica', 'active', '', '{}');`);
+      }
+      db.close();
+    }
+
+    const stateFile = path.join(tmpHome, "console-state.json");
+    fs.writeFileSync(
+      stateFile,
+      JSON.stringify({
+        schemaVersion: 1,
+        activeProfileId: "sqlite-main",
+        profiles: [
+          {
+            id: "sqlite-main",
+            appId: "prompts-vault",
+            kind: "sql",
+            provider: "sqlite",
+            datasetId: "ds-1",
+            connection: { filePath: "./main.sqlite" },
+            verified: true,
+          },
+          {
+            id: "pg-nas",
+            appId: "prompts-vault",
+            kind: "sql",
+            provider: "postgres",
+            datasetId: "ds-1",
+            connection: { sslMode: "disable" },
+            secretRefs: { connectionString: "env:NICEPRO_TEST_MISSING_PG_DSN" },
+            verified: false,
+          },
+          {
+            id: "libsql-edge",
+            appId: "prompts-vault",
+            kind: "sql",
+            provider: "libsql",
+            datasetId: "ds-1",
+            connection: { url: "http://127.0.0.1:18080" },
+            verified: false,
+          },
+          {
+            id: "d1-worker-binding",
+            appId: "prompts-vault",
+            kind: "sql",
+            provider: "d1",
+            transport: "binding",
+            datasetId: "ds-1",
+            connection: { bindingName: "DB" },
+            verified: false,
+          },
+        ],
+      }),
+      "utf-8",
+    );
+
+    store.saveProjects([
+      {
+        id: "prompts-vault",
+        name: "Prompts Vault",
+        description: "Multi-DB Test Project",
+        worker_name: "",
+        d1_id: "",
+        d1_name: "",
+        r2_bucket: "",
+        r2_prefix: "",
+        local_worker_dir: "",
+        local_files_dir: "",
+        local_sqlite_path: dbMainPath,
+        nicepro: {
+          app_id: "prompts-vault",
+          base_url: mockUrl,
+          console_url: `${mockUrl}/console`,
+          state_file: stateFile,
+          active_engine: "sqlite",
+        },
+        custom_domain: "",
+        schema_docs: {
+          tables: {
+            prompts: { label: "提示词库", description: "提示词主表", json_columns: ["payload"] },
+            prompt_runs: { label: "渲染历史", description: "执行记录" },
+          },
+          views: [
+            {
+              id: "curated-prompts",
+              title: "精选提示词 (SQLite)",
+              source: "sqlite",
+              layout: "cards",
+              sql: 'SELECT * FROM "prompts" LIMIT 20;',
+            },
+            {
+              // 应被去重隐藏（同源同表已有精选视图）
+              id: "np-sqlite-prompts",
+              title: "提示词库 (SQLite)",
+              source: "sqlite",
+              layout: "table",
+              sql: 'SELECT * FROM "prompts" LIMIT 80;',
+            },
+            {
+              id: "np-http-prompts",
+              title: "提示词模板库 (实时 API)",
+              source: "nicepro_http",
+              layout: "cards",
+              endpoint: "/api/prompts",
+              envelope: "prompts",
+            },
+          ],
+        },
+        updated_at: new Date().toISOString(),
+      },
+    ]);
+
+    const app = new Hono();
+    registerStudioRoutes(app);
+
+    // 2. Check structured overview
+    const ovRes = await app.request("/api/projects/prompts-vault/studio/overview");
+    expect(ovRes.status).toBe(200);
+    const ov = (await ovRes.json()) as any;
+    expect(ov.active_source_id).toBe("profile:sqlite-main");
+    // 4 SQL profiles + 1 HTTP API (local_sqlite_path deduplicated against profile:sqlite-main!)
+    expect(ov.data_sources.map((s: any) => s.id)).toEqual([
+      "profile:sqlite-main",
+      "profile:pg-nas",
+      "profile:libsql-edge",
+      "profile:d1-worker-binding",
+      "nicepro_http",
+    ]);
+
+    const sqliteSrc = ov.data_sources.find((s: any) => s.id === "profile:sqlite-main");
+    expect(sqliteSrc.category).toBe("sql");
+    expect(sqliteSrc.status).toBe("ready");
+    // Deduplicated views: only curated-prompts survives, suffix stripped!
+    expect(sqliteSrc.views).toHaveLength(1);
+    expect(sqliteSrc.views[0].title).toBe("精选提示词");
+
+    const pgSrc = ov.data_sources.find((s: any) => s.id === "profile:pg-nas");
+    expect(pgSrc.status).toBe("needs_env");
+
+    const d1BindSrc = ov.data_sources.find((s: any) => s.id === "profile:d1-worker-binding");
+    expect(d1BindSrc.status).toBe("binding_only");
+
+    const httpSrc = ov.data_sources.find((s: any) => s.id === "nicepro_http");
+    expect(httpSrc.category).toBe("http");
+    expect(httpSrc.views[0].title).toBe("提示词模板库");
+
+    // 3. Reject plaintext credential on POST /api/projects/:id/sources
+    const badSrc = await app.request("/api/projects/prompts-vault/sources", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: "postgres",
+        label: "Bad PG",
+        connection: { dsn: "postgres://admin:supersecret@127.0.0.1:5432/app" },
+      }),
+    });
+    expect(badSrc.status).toBe(400);
+
+    // 4. Attach replica SQLite source safely
+    const addRes = await app.request("/api/projects/prompts-vault/sources", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "sqlite-replica",
+        provider: "sqlite",
+        label: "备份 SQLite 副本",
+        connection: { filePath: dbReplicaPath },
+      }),
+    });
+    expect(addRes.status).toBe(200);
+
+    // 5. Inspect live SQLite source
+    const insRes = await app.request(
+      `/api/projects/prompts-vault/studio/source/${encodeURIComponent("profile:sqlite-main")}/inspect`,
+    );
+    expect(insRes.status).toBe(200);
+    const ins = (await insRes.json()) as any;
+    expect(ins.source.status).toBe("online");
+    expect(ins.source.tables.find((t: any) => t.name === "prompts").row_count).toBe(2);
+    expect(ins.source.tables.find((t: any) => t.name === "prompts").pk).toBe("id");
+
+    // 6. Paginated table browse with search + redaction
+    const browseRes = await app.request("/api/projects/prompts-vault/studio/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: "profile:sqlite-main",
+        table: "prompts",
+        search: "Reviewer",
+        page: 1,
+        limit: 10,
+      }),
+    });
+    expect(browseRes.status).toBe(200);
+    const browse = (await browseRes.json()) as any;
+    expect(browse.mode).toBe("table");
+    expect(browse.total).toBe(1);
+    expect(browse.rows[0].encrypted_secrets).toBe("[已脱敏]");
+
+    // 7. Custom read-only SQL allowed & mutating SQL rejected
+    const sqlOk = await app.request("/api/projects/prompts-vault/studio/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: "profile:sqlite-main",
+        sql: "SELECT id, encrypted_secrets FROM prompts ORDER BY id ASC",
+      }),
+    });
+    expect(sqlOk.status).toBe(200);
+    expect(((await sqlOk.json()) as any).rows[0].encrypted_secrets).toBe("[已脱敏]");
+
+    const sqlBad = await app.request("/api/projects/prompts-vault/studio/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: "profile:sqlite-main",
+        sql: "DELETE FROM prompts",
+      }),
+    });
+    expect(sqlBad.status).toBe(400);
+
+    // 8. Multi-DB comparison detects parity (prompt_runs 1 == 1) and divergence (prompts 2 vs 3)
+    const cmpRes = await app.request("/api/projects/prompts-vault/studio/compare");
+    expect(cmpRes.status).toBe(200);
+    const cmp = (await cmpRes.json()) as any;
+    const promptsCmp = cmp.tables.find((t: any) => t.name === "prompts");
+    const runsCmp = cmp.tables.find((t: any) => t.name === "prompt_runs");
+    expect(promptsCmp.counts["profile:sqlite-main"]).toBe(2);
+    expect(promptsCmp.counts["manual:sqlite-replica"]).toBe(3);
+    expect(promptsCmp.consistent).toBe(false);
+    expect(runsCmp.counts["profile:sqlite-main"]).toBe(1);
+    expect(runsCmp.counts["manual:sqlite-replica"]).toBe(1);
+    expect(runsCmp.consistent).toBe(true);
+
+    // 9. Query nicePro HTTP view with redaction
+    const httpRes = await app.request("/api/projects/prompts-vault/studio/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: "nicepro_http",
+        view_id: "np-http-prompts",
+      }),
+    });
+    expect(httpRes.status).toBe(200);
+    const httpData = (await httpRes.json()) as any;
+    expect(httpData.rows).toHaveLength(2);
+    expect(httpData.rows[0].encrypted_secrets).toBe("[已脱敏]");
+
+    // 10. Remove manually attached source
+    const delRes = await app.request("/api/projects/prompts-vault/sources/manual:sqlite-replica", {
+      method: "DELETE",
+    });
+    expect(delRes.status).toBe(200);
+    const delData = (await delRes.json()) as any;
+    expect(delData.data_sources.some((s: any) => s.id === "manual:sqlite-replica")).toBe(false);
+  });
+});

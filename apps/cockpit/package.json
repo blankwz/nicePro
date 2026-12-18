@@ -1,0 +1,27 @@
+{
+  "name": "@nicepro/cockpit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "nicepro-cockpit-mcp": "./bin/cf-cockpit-mcp.mjs"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.8",
+    "@nicepro/config": "workspace:*",
+    "@nicepro/core": "workspace:*",
+    "@nicepro/provider-factory": "workspace:*",
+    "hono": "^4.7.4"
+  }
+}

@@ -59,7 +59,18 @@ pnpm nicepro db init --state ./data/console-state.json --profile sqlite-local
 pnpm nicepro doctor --state ./data/console-state.json --profile sqlite-local
 pnpm nicepro backup --state ./data/console-state.json --profile sqlite-local --out ./data/backups --keep 7
 pnpm nicepro gen client --app prompts-vault --out ./client.ts
+
+# 5. 启动统一可视化驾驶舱 & Cloudflare 线上运维台（http://127.0.0.1:8788）
+pnpm nicepro cockpit
 ```
+
+### 统一可视化驾驶舱（`@nicepro/cockpit`）
+
+仓库内置了独立运维台子包 **[apps/cockpit](apps/cockpit/README.md)**（严格隔离在 Node 运维层，不污染 Pure Web/Workers 核心包），用来解决 **「数据层搭好之后，怎么直观地看业务数据、管多个应用与运维 Cloudflare 线上环境」** 的问题：
+
+- **统一业务数据看板（Data Studio）**：一键扫描 `applications/*` 与 `deploy/*`，同时直连 **nicePro 实时 HTTP API（通吃四库）/ 本地 SQLite / Cloudflare D1**，以卡片、表格、时间线和 KPI 指标卡展示业务数据（敏感字段自动脱敏）。
+- **Cloudflare 账号级全套运维**：零配置自动续期本机 Wrangler OAuth，一站式完成 Workers 流式发版与 100% 回滚、Secrets 管理、D1 浏览与 30 天 Time Travel、R2 双向增量同步与文件预览、Live Tail 实时日志归档与 24h 指标。
+- **三套主题实时切换 + 内置 MCP Server**：支持「暗夜 / 明快 / 遥测」三套视觉与布局风格（`Alt+1/2/3`），并附带零依赖 MCP Server 供 AI Agent 直接巡检、查数、备份与发版。详细用法见 **[apps/cockpit/README.md](apps/cockpit/README.md)**。
 
 > 给 AI Agent 协作使用：本仓库已内置两份 Agent Skill 与约束说明，可直接供 AI 读取或通过 `npx skills add blankwz/nicePro` 安装：
 > - **[use-nicepro](.agents/skills/use-nicepro/SKILL.md)**（面向使用者/外部项目）：教 AI 如何选型（独立应用 / 零依赖单文件 SDK 嵌入 / HTTP Connector）、快速建包、跨库迁移与零丢失线上切管；

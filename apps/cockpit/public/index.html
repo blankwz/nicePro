@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#09090b" />
+  <meta name="description" content="nicePro Studio · 多数据库可视化工作台（SQLite / PostgreSQL / libSQL / Cloudflare D1）" />
+  <title>nicePro Studio · 多数据库可视化工作台</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("cf-cockpit-theme");
+        if (t !== "v1" && t !== "v2" && t !== "v3") t = "v1";
+        document.documentElement.dataset.theme = t;
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.content = t === "v2" ? "#f6f7f9" : t === "v3" ? "#090b0e" : "#09090b";
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/architecture.css" />
+  <link rel="stylesheet" href="/themes.css" />
+</head>
+<body data-mode="studio">
+  <a class="skip-link" href="#main-content">跳到主要内容</a>
+
+  <!-- 极简 52px 顶栏 -->
+  <header class="header-wrap">
+    <div class="header-top">
+      <div class="brand-group">
+        <a class="logo" href="#studio" aria-label="nicePro Studio 数据库工作台">
+          <span class="logo-badge" aria-hidden="true">NP</span>
+          <strong>nicePro Studio</strong>
+        </a>
+        <span class="slash" aria-hidden="true">/</span>
+        <div class="proj-pill">
+          <span class="context-dot" aria-hidden="true"></span>
+          <select id="global-proj-select" aria-label="当前项目" title="切换当前项目"><option value="">正在加载项目…</option></select>
+        </div>
+        <span id="studio-np-status" class="badge gray" hidden></span>
+      </div>
+
+      <div class="header-right">
+        <button type="button" id="btn-cmdk-open" class="cmdk-trigger" title="打开命令面板快速跳转库、表或操作 (Ctrl+K)">
+          <span>快速跳转…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="btn-tour-open" class="btn sm tour-trigger" title="打开 6 步交互使用向导（随时可重看）">
+          <span class="tour-q" aria-hidden="true">?</span>
+          <span>向导</span>
+        </button>
+        <button type="button" id="btn-enter-cf-ops" class="btn sm" hidden title="打开 Cloudflare 运维（Workers 发版 / R2 / 同步 / D1 编辑 / 日志）">
+          云端运维
+        </button>
+        <div class="theme-switcher" role="group" aria-label="切换界面风格">
+          <button type="button" class="theme-opt" data-theme-set="v1" aria-pressed="false" title="暗夜 (Alt+1)">暗夜</button>
+          <button type="button" class="theme-opt" data-theme-set="v2" aria-pressed="false" title="明快 (Alt+2)">明快</button>
+          <button type="button" class="theme-opt" data-theme-set="v3" aria-pressed="false" title="遥测 (Alt+3)">遥测</button>
+        </div>
+        <details class="more-menu" id="top-more-menu">
+          <summary class="btn sm" aria-label="更多操作">更多 ▾</summary>
+          <div class="more-popover">
+            <div class="more-group-label">工作区</div>
+            <button type="button" class="more-item" id="btn-tour-menu">打开分步使用向导（6 步）</button>
+            <button type="button" class="more-item" id="btn-studio-connect-np">扫描 nicePro 工作区</button>
+            <button type="button" class="more-item" id="btn-open-projects-mgr">项目管理与架构总览</button>
+            <button type="button" class="more-item" id="btn-studio-patrol">执行健康巡检</button>
+            <a class="more-item" id="studio-nicepro-link" target="_blank" rel="noopener noreferrer" hidden>打开 nicePro /console ↗</a>
+            <div class="more-sep"></div>
+            <div class="more-group-label">AI 与集成</div>
+            <button type="button" class="more-item" id="btn-studio-mcp">复制 MCP Server 配置</button>
+            <button type="button" class="more-item" id="btn-toggle-ai-import">导入 AI 项目 JSON</button>
+            <button type="button" class="more-item" id="btn-copy-ai-prompt">复制 AI 接入提示词</button>
+            <div class="more-sep"></div>
+            <div class="more-group-label">Cloudflare 凭据</div>
+            <div class="more-meta"><span id="acc-badge" class="acc-pill" role="status">正在连接…</span></div>
+            <button type="button" class="more-item" id="btn-refresh-acc">刷新 Cloudflare 凭据</button>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <!-- 仅在「云端运维 / 项目管理」二级模式下显示的导航条，默认完全隐藏 -->
+    <nav id="ops-subnav" class="subnav-bar" aria-label="云端运维导航" role="tablist" hidden>
+      <button type="button" id="btn-back-to-studio" class="btn sm primary ops-back-btn">← 返回数据库工作台</button>
+      <span class="ops-divider" aria-hidden="true"></span>
+      <button class="nav-btn" id="nav-projects" data-tab="projects" role="tab" aria-controls="tab-projects" aria-selected="false" tabindex="-1">
+        <span class="nav-label">项目与架构</span>
+        <span id="projects-count" class="tab-count">0</span>
+      </button>
+      <button class="nav-btn" id="nav-sync" data-tab="sync" role="tab" aria-controls="tab-sync" aria-selected="false" tabindex="-1">
+        <span class="nav-label">同步与恢复</span>
+      </button>
+      <button class="nav-btn" id="nav-workers" data-tab="workers" role="tab" aria-controls="tab-workers" aria-selected="false" tabindex="-1">
+        <span class="nav-label">Workers 发版</span>
+        <span id="workers-count" class="tab-count" hidden></span>
+      </button>
+      <button class="nav-btn" id="nav-d1" data-tab="d1" role="tab" aria-controls="tab-d1" aria-selected="false" tabindex="-1">
+        <span class="nav-label">D1 行编辑</span>
+      </button>
+      <button class="nav-btn" id="nav-r2" data-tab="r2" role="tab" aria-controls="tab-r2" aria-selected="false" tabindex="-1">
+        <span class="nav-label">R2 文件</span>
+      </button>
+      <button class="nav-btn" id="nav-logs" data-tab="logs" role="tab" aria-controls="tab-logs" aria-selected="false" tabindex="-1">
+        <span class="nav-label">日志监控</span>
+      </button>
+      <span class="ops-domain-wrap">
+        <a id="project-domain" class="domain-chip" target="_blank" rel="noopener noreferrer" hidden></a>
+        <span id="project-domain-status" class="domain-status" hidden></span>
+      </span>
+    </nav>
+  </header>
+
+  <div class="layout" id="main-content" tabindex="-1">
+    <!-- ==================== 主视图：多数据库可视化工作台（默认首屏，全高分栏） ==================== -->
+    <section class="panel active db-workbench-panel" id="tab-studio" role="tabpanel">
+      <div class="db-workbench">
+        <!-- 左侧树状栏：数据库引擎 -> 数据表 -> 快捷视图 -->
+        <aside class="db-sidebar" aria-label="数据库与表导航">
+          <div class="db-side-section">
+            <div class="db-side-head">
+              <span class="db-side-label">数据库引擎</span>
+              <button type="button" id="btn-studio-add-source" class="icon-btn" title="挂载 SQLite / PostgreSQL / libSQL / D1 数据源（仅 SecretRef）" aria-label="挂载数据库">+</button>
+            </div>
+            <div id="studio-source-list" class="db-source-list" role="listbox" aria-label="选择数据库引擎"></div>
+            <button type="button" id="btn-studio-compare" class="db-compare-trigger" hidden>
+              <span aria-hidden="true">⇄</span>
+              <span>对比多库表行数</span>
+            </button>
+          </div>
+
+          <div class="db-side-sep"></div>
+
+          <div class="db-side-section db-side-tables">
+            <div class="db-side-head">
+              <span class="db-side-label">数据表 <span id="studio-tables-count" class="tab-count">0</span></span>
+              <button type="button" id="btn-studio-inspect-source" class="icon-btn" title="重新探查当前数据库的表结构与行数" aria-label="重新探查">↻</button>
+            </div>
+            <input id="studio-table-filter" class="input db-side-filter" placeholder="过滤表名…" aria-label="过滤左侧数据表" hidden />
+            <div id="studio-table-list" class="db-nav-list"></div>
+          </div>
+
+          <div id="studio-views-group" class="db-side-section" hidden>
+            <div class="db-side-head">
+              <span class="db-side-label">快捷视图</span>
+            </div>
+            <div id="studio-view-list" class="db-nav-list"></div>
+          </div>
+
+          <details id="studio-engine-details" class="db-engine-footer">
+            <summary>
+              <span id="studio-rail-engine" class="engine-chip" data-engine="sqlite">未选择</span>
+              <span id="studio-rail-summary" class="muted mono">详情</span>
+            </summary>
+            <div class="db-engine-footer-body">
+              <div id="studio-rail-status" class="studio-rail-status muted"></div>
+              <div id="studio-engine-caps" class="studio-caps-wrap"></div>
+              <dl id="studio-engine-kv" class="studio-engine-kv"></dl>
+            </div>
+          </details>
+        </aside>
+
+        <!-- 可拖拽侧栏分隔条 -->
+        <div id="db-resize-handle" class="db-resize-handle" role="separator" aria-orientation="vertical" aria-label="调整左侧栏宽度" title="拖动调整侧栏宽度（双击恢复默认）"></div>
+
+        <!-- 右侧全屏主工作区：跨库标签条 + 单行工具栏 + 数据网格 / 表结构 / 只读 SQL / 对比矩阵 -->
+        <div class="db-main">
+          <!-- 极简 32px 跨库多标签页（支持同时打开不同数据库的表秒切） -->
+          <div id="studio-tabs-bar" class="db-tabs-bar" role="tablist" aria-label="已打开的数据表标签" hidden></div>
+
+          <!-- 单行 48px 上下文工具栏（主模式标签锚定左侧，切换 0 偏移） -->
+          <div class="db-toolbar">
+            <div class="db-toolbar-left">
+              <div class="db-mode-tabs" role="tablist" aria-label="工作模式">
+                <button type="button" class="db-mode-tab active" data-work-mode="data" aria-selected="true">数据</button>
+                <button type="button" class="db-mode-tab" data-work-mode="schema" aria-selected="false">结构</button>
+                <button type="button" class="db-mode-tab" data-work-mode="sql" id="btn-studio-mode-sql" aria-selected="false">SQL</button>
+              </div>
+              <span class="db-toolbar-sep" aria-hidden="true"></span>
+              <span id="studio-active-engine" class="engine-chip" data-engine="sqlite" hidden>SQLite</span>
+              <h1 id="studio-active-name" class="db-active-title">正在加载数据库…</h1>
+              <span id="studio-meta" class="db-meta-text"></span>
+            </div>
+
+            <div class="db-toolbar-right">
+              <div class="db-seg db-view-seg" id="studio-view-style-group" role="group" aria-label="数据展示形式">
+                <button type="button" class="db-seg-btn active" data-studio-layout="table" title="数据表格">表</button>
+                <button type="button" class="db-seg-btn" data-studio-layout="cards" title="卡片视图">卡</button>
+                <button type="button" class="db-seg-btn" data-studio-layout="timeline" title="时间线">时</button>
+              </div>
+
+              <div class="db-search-wrap" id="studio-search-wrap">
+                <input id="studio-search" class="input db-search" placeholder="筛选记录…" aria-label="筛选当前记录" />
+                <button type="button" id="btn-studio-search-clear" class="db-search-clear" aria-label="清空筛选" hidden>×</button>
+              </div>
+              <button type="button" id="btn-studio-refresh" class="icon-btn" title="刷新当前查询" aria-label="刷新">↻</button>
+
+              <details class="more-menu" id="studio-table-more">
+                <summary class="icon-btn" title="导出与选项" aria-label="导出与选项">⋯</summary>
+                <div class="more-popover">
+                  <button type="button" class="more-item" id="btn-studio-export-csv">导出当前结果为 CSV</button>
+                  <button type="button" class="more-item" id="btn-studio-export-json">导出当前结果为 JSON</button>
+                  <label class="more-item more-check">
+                    <input id="studio-autorefresh" type="checkbox" /> 15 秒自动刷新
+                  </label>
+                  <button type="button" class="more-item" id="btn-studio-open-d1-edit" hidden>在 D1 编辑器中修改此表 ↗</button>
+                </div>
+              </details>
+            </div>
+          </div>
+
+          <!-- 巡检结果横幅（仅手动点巡检后显示） -->
+          <div id="studio-patrol-banner" class="db-banner" hidden>
+            <span id="studio-patrol-text"></span>
+            <button type="button" id="btn-studio-close-patrol" class="icon-btn" aria-label="关闭">×</button>
+          </div>
+
+          <!-- 挂载额外数据库面板（点击左侧 + 展开） -->
+          <section id="studio-add-source-card" class="db-inline-sheet" hidden>
+            <div class="db-sheet-head">
+              <div>
+                <strong>挂载数据库到当前项目</strong>
+                <span class="muted">仅存 <code>env:变量名</code> 引用，严禁明文密码</span>
+              </div>
+              <button type="button" id="btn-studio-close-add" class="btn sm">取消</button>
+            </div>
+            <div class="studio-preset-tabs" role="tablist">
+              <button type="button" class="btn sm primary" data-src-preset="sqlite">SQLite 文件</button>
+              <button type="button" class="btn sm" data-src-preset="postgres">PostgreSQL (env:)</button>
+              <button type="button" class="btn sm" data-src-preset="libsql">libSQL 远程</button>
+              <button type="button" class="btn sm" data-src-preset="d1">Cloudflare D1 REST</button>
+            </div>
+            <div class="form-grid" style="margin-top:10px">
+              <label>显示名称<input id="src-label" class="input" placeholder="如：本地 SQLite / NAS PG" /></label>
+              <label data-src-field="sqlite">SQLite 文件路径<input id="src-sqlite-path" class="input" placeholder="G:\...\data\app.sqlite" /></label>
+              <label data-src-field="postgres" hidden>连接串环境变量引用<input id="src-pg-dsn-ref" class="input" placeholder="env:NICEPRO_PG_DSN" /></label>
+              <label data-src-field="postgres" hidden>SSL 模式<select id="src-pg-ssl" class="input"><option value="disable">disable</option><option value="require">require</option><option value="verify-full">verify-full</option></select></label>
+              <label data-src-field="libsql" hidden>远程 libSQL URL<input id="src-libsql-url" class="input" placeholder="http://127.0.0.1:18080" /></label>
+              <label data-src-field="libsql" hidden>Token 引用（可选）<input id="src-libsql-token-ref" class="input" placeholder="env:NICEPRO_LIBSQL_TOKEN" /></label>
+              <label data-src-field="d1" hidden>Account ID<input id="src-d1-account" class="input" placeholder="Cloudflare Account ID" /></label>
+              <label data-src-field="d1" hidden>D1 Database UUID<input id="src-d1-dbid" class="input" placeholder="D1 UUID" /></label>
+              <label data-src-field="d1" hidden>API Token 引用<input id="src-d1-token-ref" class="input" placeholder="env:NICEPRO_CF_API_TOKEN" /></label>
+            </div>
+            <div class="row-gap" style="margin-top:10px">
+              <button type="button" id="btn-studio-save-source" class="btn sm primary">保存并连接</button>
+            </div>
+          </section>
+
+          <!-- 内联只读 SQL 编辑器（仅在 SQL 模式显示） -->
+          <div id="studio-sql-drawer" class="db-sql-bar" hidden>
+            <div class="db-sql-chips-row">
+              <div id="studio-saved-queries" class="row-gap"></div>
+              <div id="studio-sql-history-wrap" class="row-gap"></div>
+            </div>
+            <div class="sql-box">
+              <textarea id="studio-sql-input" rows="2" placeholder="输入只读 SELECT / WITH 语句（Ctrl+Enter 执行，敏感列自动脱敏）"></textarea>
+              <div class="db-sql-actions">
+                <button type="button" id="btn-studio-run-sql" class="btn primary">执行</button>
+                <button type="button" id="btn-studio-clear-sql" class="btn sm">清空</button>
+              </div>
+            </div>
+            <div id="studio-sql-error" class="studio-err-line" style="margin-top:8px" hidden></div>
+          </div>
+
+          <!-- 主画布 + 右侧行详情抽屉 -->
+          <div class="db-workspace-body">
+            <div id="studio-canvas" class="db-canvas">
+              <div class="empty-state">正在加载数据库…</div>
+            </div>
+
+            <aside id="studio-inspector" class="db-inspector" hidden>
+              <div class="db-inspector-head">
+                <div style="min-width:0;flex:1">
+                  <strong id="studio-inspector-title" class="db-inspector-title">记录详情</strong>
+                  <span id="studio-inspector-pos" class="muted" style="font-size:11px;display:block">敏感字段已脱敏 · ↑/↓ 切换行</span>
+                </div>
+                <div class="row-gap" style="gap:4px;flex-shrink:0">
+                  <button type="button" id="btn-studio-row-prev" class="icon-btn" title="上一条记录 (↑)" aria-label="上一条记录">‹</button>
+                  <button type="button" id="btn-studio-row-next" class="icon-btn" title="下一条记录 (↓)" aria-label="下一条记录">›</button>
+                  <button type="button" id="btn-studio-copy-row" class="btn sm">复制</button>
+                  <button type="button" id="btn-studio-close-inspector" class="icon-btn" title="关闭 (Esc)" aria-label="关闭">×</button>
+                </div>
+              </div>
+              <div class="db-seg" style="margin-bottom:10px" role="tablist">
+                <button type="button" class="db-seg-btn active" data-inspector-mode="fields">字段</button>
+                <button type="button" class="db-seg-btn" data-inspector-mode="json">JSON</button>
+              </div>
+              <div id="studio-inspector-fields" class="studio-inspector-fields"></div>
+              <pre id="studio-inspector-json" class="preview-box" hidden></pre>
+            </aside>
+          </div>
+
+          <!-- 底部极简状态栏（34px） -->
+          <div class="db-statusbar">
+            <div class="row-gap" style="gap:8px;min-width:0;overflow:hidden">
+              <span id="studio-status-target" class="muted mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">127.0.0.1</span>
+              <button type="button" id="btn-studio-status-action" class="db-status-link" hidden></button>
+            </div>
+            <div class="row-gap" style="gap:8px;flex-shrink:0">
+              <select id="studio-limit-select" class="db-limit-select" aria-label="每页显示行数" hidden>
+                <option value="25">25 行/页</option>
+                <option value="50" selected>50 行/页</option>
+                <option value="100">100 行/页</option>
+                <option value="200">200 行/页</option>
+              </select>
+              <div id="studio-pager" class="row-gap" hidden>
+                <button type="button" id="btn-studio-prev" class="btn sm">上一页</button>
+                <span id="studio-page-info" class="muted mono"></span>
+                <button type="button" id="btn-studio-next" class="btn sm">下一页</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 二级视图：项目与 Cloudflare 运维（默认隐藏，点击「云端运维」进入） ==================== -->
+    <main class="content ops-content" id="ops-main" hidden>
+      <!-- 0. Projects -->
+      <section class="panel" id="tab-projects">
+        <div class="panel-head">
+          <div><h1 id="overview-title">项目空间与架构总览</h1><p id="overview-description" class="section-description">管理项目绑定、资源拓扑与数据说明。</p></div>
+          <div class="row-gap">
+            <button id="btn-overview-export" class="btn" disabled>导出项目 JSON</button>
+            <button id="btn-overview-deploy" class="btn blue" disabled>前往发布上线 <span aria-hidden="true">↗</span></button>
+          </div>
+        </div>
+
+        <div class="metrics" aria-label="当前项目概览">
+          <article class="metric-card"><div class="metric-top"><span>24h Worker 请求</span><span id="overview-requests-badge" class="badge gray">未选择项目</span></div><div id="overview-requests" class="metric-num">—</div><div id="overview-requests-foot" class="metric-foot">选择项目后查看请求与错误率</div></article>
+          <article class="metric-card"><div class="metric-top"><span>数据库引擎</span><span id="overview-d1-badge" class="badge gray">未绑定</span></div><div id="overview-d1" class="metric-num">—</div><div id="overview-d1-foot" class="metric-foot">选择项目后查看数据库</div></article>
+          <article class="metric-card"><div class="metric-top"><span>R2 存储用量</span><span id="overview-r2-badge" class="badge gray">未绑定</span></div><div id="overview-r2" class="metric-num">—</div><div id="overview-r2-foot" class="metric-foot">选择项目后查看存储桶</div></article>
+          <article class="metric-card"><div class="metric-top"><span>当前线上版本</span><span id="overview-version-badge" class="badge gray">未绑定</span></div><div id="overview-version" class="metric-num mono">—</div><div id="overview-version-foot" class="metric-foot">选择项目后查看部署状态</div></article>
+        </div>
+
+        <section id="project-architecture" aria-label="项目架构与数据洞察" hidden>
+          <div class="arch-heading"><div><h2>项目架构与数据洞察</h2><p>查看资源关系、数据分布与存储容量。</p></div><div class="row-gap"><span id="arch-updated" class="muted" role="status"></span><button id="btn-refresh-architecture" class="btn sm">刷新架构数据</button></div></div>
+          <div class="arch-panel">
+            <div class="arch-toolbar"><h3>项目资源拓扑</h3><div class="row-gap"><span class="arch-legend"><i></i>数据访问 <i class="dashed"></i>定时触发</span><div class="arch-view" aria-label="拓扑显示范围"><button data-arch-view="all" aria-pressed="true">全部结构</button><button data-arch-view="data" aria-pressed="false">数据链路</button></div></div></div>
+            <div class="arch-body"><div class="arch-canvas"><div class="arch-canvas-label"><span>NICEPRO · PROJECT ATLAS</span><span>点击节点查看用途与指标</span></div><div id="arch-topology" class="arch-topology"></div><p id="arch-map-description" class="arch-map-description"></p></div><aside id="arch-inspector" class="arch-inspector" aria-live="polite"></aside></div>
+            <div class="arch-caption"><span>逻辑连接来自项目说明，未验证的触发器仅作为入口示意。</span><span id="arch-version-note"></span></div>
+          </div>
+          <div class="arch-distribution"><section class="arch-panel arch-data-panel"><div class="arch-data-title"><div class="row-gap"><h3>数据库表分布</h3><span id="arch-table-engine" class="engine-chip" hidden></span></div><span id="arch-table-total" class="muted"></span></div><div id="arch-table-bars" class="arch-table-bars"></div><p class="arch-data-foot">按当前激活数据库表行数排序；点击任意数据表直接进入数据库工作台浏览。</p></section><section class="arch-panel arch-data-panel"><div class="arch-data-title"><h3>R2 目录与容量</h3><span id="arch-r2-total" class="muted"></span></div><div id="arch-prefixes"></div><p class="arch-data-foot">由对象清单汇总当前容量，不代表账单计费用量。</p></section></div>
+        </section>
+
+        <!-- AI JSON 导入面板 -->
+        <div id="ai-import-card" class="card import-card" hidden>
+          <div class="row-gap" style="justify-content:space-between;margin-bottom:8px">
+            <h3 style="margin:0">从 AI 导入项目清单 JSON</h3>
+            <div class="row-gap">
+              <button id="btn-ai-prompt-2" class="btn sm">复制给其他项目 AI 的提示词</button>
+              <button id="btn-close-ai-import" class="btn sm">关闭</button>
+            </div>
+          </div>
+          <p class="muted" style="margin-bottom:8px">把「复制 AI 接入提示词」发给任意其他项目的 AI，将输出的 JSON 粘贴到下方即可导入：</p>
+          <textarea id="ai-import-json" aria-label="项目清单 JSON" rows="8" style="font-family:var(--mono);width:100%" placeholder='{ "id": "my-app", "name": "我的应用", "worker_name": "...", "d1_id": "...", "schema_docs": { ... } }'></textarea>
+          <div class="row-gap" style="margin-top:10px">
+            <button id="btn-do-ai-import" class="btn primary">校验并导入项目</button>
+          </div>
+        </div>
+
+        <div id="proj-guide-card" class="documentation" hidden>
+          <div class="card-head">
+            <h2 id="proj-guide-title">项目结构说明书</h2>
+            <div class="row-gap">
+              <button id="btn-export-proj-json" class="btn sm">导出清单 JSON</button>
+            </div>
+          </div>
+          <div id="proj-guide-body" class="guide-body"></div>
+        </div>
+
+        <div class="card projects-section">
+          <div class="card-head"><div><h2>已接入项目 <span id="projects-total" class="heading-count">0</span></h2><p class="section-description">切换项目后，数据库工作台与云端运维面板自动联动。</p></div><div class="row-gap"><button id="btn-connect-nicepro" class="btn blue">扫描 nicePro 工作区</button><button id="btn-project-import" class="btn">导入 AI JSON</button><button id="btn-new-proj" class="btn primary">+ 手动新建项目</button></div></div>
+          <div id="projects-grid" class="proj-grid" aria-live="polite"><div class="empty-state">正在加载项目…</div></div>
+        </div>
+
+        <div id="proj-form-card" class="card" hidden>
+          <h3 id="proj-form-title">新建 / 编辑项目绑定</h3>
+          <div class="form-grid">
+            <label>项目名称<input id="pf-name" class="input" placeholder="如：仓鼠窝 / EdgeEver" /></label>
+            <label>描述<input id="pf-desc" class="input" placeholder="用途简述" /></label>
+            <label>Worker 名称<select id="pf-worker" class="input"></select></label>
+            <label>D1 数据库<select id="pf-d1" class="input"></select></label>
+            <label>R2 存储桶<select id="pf-r2" class="input"></select></label>
+            <label>R2 同步前缀<input id="pf-prefix" class="input" placeholder="如：files" /></label>
+            <label>本地 Worker 目录<input id="pf-wdir" class="input" placeholder="如：G:\AICODE\xxx\worker" /></label>
+            <label>本地附件目录<input id="pf-fdir" class="input" placeholder="如：G:\AICODE\xxx\data\files" /></label>
+            <label>线上域名<input id="pf-domain" class="input" placeholder="如：https://fav.blank8.win" /></label>
+            <label>本地 SQLite 路径<input id="pf-sqlite" class="input" placeholder="如：G:\AICODE\xxx\data\app.sqlite" /></label>
+            <label>nicePro HTTP 地址<input id="pf-np-url" class="input" placeholder="如：http://127.0.0.1:18889" /></label>
+            <label>nicePro 状态文件<input id="pf-np-state" class="input" placeholder="如：G:\...\data\console-state.json" /></label>
+          </div>
+          <div class="row-gap" style="margin-top:12px">
+            <button id="btn-save-proj" class="btn primary">保存项目</button>
+            <button id="btn-cancel-proj" class="btn">取消</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 1. Sync & Backup -->
+      <section class="panel" id="tab-sync">
+        <div class="panel-head">
+          <div><h1>云端同步、快照恢复与 Time Travel</h1><p class="section-description">对比本地与 R2 文件差异，管理 D1 全库快照与时间点恢复。</p></div>
+          <button id="btn-reload-sync-hist" class="btn">刷新同步记录</button>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <h3>R2 目录双向增量同步</h3>
+            <div class="form-stack">
+              <label>本地目录<input id="sync-local-dir" class="input" placeholder="G:\AICODE\202611_fav\data\files" /></label>
+              <div class="row-gap">
+                <label style="flex:1">R2 桶<select id="sync-r2-bucket" class="input" style="width:100%"></select></label>
+                <label style="flex:1">前缀<input id="sync-r2-prefix" class="input" style="width:100%" placeholder="files" /></label>
+              </div>
+              <div class="row-gap">
+                <button id="btn-r2-diff" class="btn">1. 对比差异 (Diff)</button>
+                <button id="btn-r2-push" class="btn primary">本地 → R2 增量上传</button>
+                <button id="btn-r2-pull" class="btn">R2 → 本地增量拉取</button>
+              </div>
+              <div id="sync-diff-out" class="diff-box muted">点击「对比差异」查看本地与云端文件差异</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>D1 全库备份、一键恢复与 Time Travel</h3>
+            <div class="form-stack">
+              <div class="row-gap">
+                <select id="sync-d1-select" class="input" style="flex:1"></select>
+                <select id="sync-d1-r2" class="input" style="flex:1"><option value="">仅备份到本地</option></select>
+                <button id="btn-sync-d1-backup" class="btn primary">立即备份</button>
+              </div>
+              <div class="row-gap" style="margin-top:4px">
+                <select id="sync-backup-select" class="input" style="flex:1"></select>
+                <select id="sync-restore-mode" class="input" aria-label="恢复模式">
+                  <option value="merge">合并恢复（upsert，保留快照后新增的行）</option>
+                  <option value="replace">完全覆盖（先清空表，再写入快照）</option>
+                </select>
+                <button id="btn-sync-d1-restore" class="btn danger">从所选快照恢复 D1</button>
+              </div>
+              <hr class="sep" />
+              <div class="row-gap">
+                <input id="tt-timestamp" class="input" style="flex:1" placeholder="ISO 时间戳（留空查最新书签），如 2026-11-29T10:00:00Z" />
+                <button id="btn-tt-check" class="btn">查 Time Travel 书签</button>
+                <button id="btn-tt-restore" class="btn danger">按时间点回滚</button>
+              </div>
+              <div id="tt-out" class="muted">D1 原生支持 30 天内任意分钟回滚</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:16px;flex:1">
+          <h3>运维与同步历史记录（最新 50 条）</h3>
+          <div id="sync-history-wrap" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- 2. Workers Versions, Deploy & Secrets -->
+      <section class="panel" id="tab-workers">
+        <div class="panel-head">
+          <div><h1>Workers 版本管理、一键部署与 Secrets</h1><p class="section-description">管理 Worker 部署、历史版本与运行所需的密钥。</p></div>
+          <button id="btn-reload-workers" class="btn">刷新 Workers</button>
+        </div>
+        <div class="split">
+          <div class="card list-card">
+            <h3>账号下的 Workers</h3>
+            <div id="workers-list" class="list"></div>
+          </div>
+          <div class="card detail-card">
+            <h3 id="worker-detail-title">选择左侧 Worker</h3>
+            <div class="sub-box">
+              <div id="deploy-notes-box" class="notes-banner" hidden></div>
+              <div class="row-gap">
+                <input id="deploy-dir" class="input" style="flex:2" placeholder="本地 Worker 目录（含 wrangler.jsonc）" />
+                <input id="deploy-msg" class="input" style="flex:1" placeholder="本次发版说明（可选）" />
+                <button id="btn-deploy-run" class="btn blue">一键部署上线</button>
+              </div>
+              <pre id="deploy-console" class="mini-console" hidden></pre>
+            </div>
+            <h3 style="margin-top:14px">历史版本与回滚 / 灰度切流</h3>
+            <div id="worker-versions" class="table-wrap" style="max-height:280px"></div>
+            <h3 style="margin-top:16px">Secrets 密钥管理</h3>
+            <div class="row-gap" style="margin-bottom:8px">
+              <input id="sec-name" class="input" placeholder="Secret 名称（如 MASTER_TOKEN）" />
+              <input id="sec-val" type="password" class="input" style="flex:1" placeholder="新密钥值（写入后不回显）" />
+              <button id="btn-sec-put" class="btn primary">写入 / 更新</button>
+            </div>
+            <div id="worker-secrets" class="row-gap"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. D1 Data Explorer (Cloudflare D1 Write/Edit) -->
+      <section class="panel" id="tab-d1">
+        <div class="panel-head">
+          <div><h1>D1 云端行编辑与原生 SQL</h1><p class="section-description">直接修改 Cloudflare D1 行记录或执行原生写入 SQL。</p></div>
+          <div class="row-gap">
+            <select id="d1-select" class="input"></select>
+            <input id="d1-search" class="input" placeholder="搜索当前表关键词…" />
+            <button id="btn-d1-search" class="btn">搜索</button>
+            <button id="btn-d1-csv" class="btn">导出 CSV</button>
+            <button id="btn-d1-json" class="btn">导出 JSON</button>
+          </div>
+        </div>
+        <div class="split">
+          <div class="card list-card">
+            <h3>数据表</h3>
+            <div id="d1-tables" class="list"></div>
+            <h3 style="margin-top:16px">最近 SQL</h3>
+            <div id="sql-history" class="list"></div>
+          </div>
+          <div class="card detail-card">
+            <div id="d1-saved-queries" class="row-gap" style="margin-bottom:8px"></div>
+            <div class="sql-box">
+              <textarea id="d1-sql" rows="2" placeholder="自定义 SQL（Ctrl+Enter 执行）"></textarea>
+              <button id="btn-d1-run" class="btn primary">执行 SQL</button>
+            </div>
+            <div class="row-gap" style="justify-content:space-between;margin:8px 0">
+              <span id="d1-meta" class="muted">点击左侧表浏览数据</span>
+              <div id="d1-pager" class="row-gap" hidden>
+                <button id="btn-d1-prev" class="btn sm">上一页</button>
+                <span id="d1-page-info" class="muted"></span>
+                <button id="btn-d1-next" class="btn sm">下一页</button>
+              </div>
+            </div>
+            <div id="d1-result" class="table-wrap"></div>
+          </div>
+          <div id="row-drawer" class="card drawer-card" hidden>
+            <div class="row-gap" style="justify-content:space-between;margin-bottom:10px">
+              <h3 style="margin:0">行详情与在线编辑</h3>
+              <button id="btn-drawer-close" class="btn sm">关闭</button>
+            </div>
+            <div id="row-drawer-fields" class="drawer-fields"></div>
+            <div class="row-gap" style="margin-top:10px">
+              <button id="btn-row-save" class="btn primary">保存修改到 D1</button>
+              <button id="btn-row-del" class="btn danger">删除此行</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. R2 -->
+      <section class="panel" id="tab-r2">
+        <div class="panel-head">
+          <div><h1>R2 存储桶与文件浏览器</h1><p class="section-description">按目录查找对象，上传、预览与下载项目文件。</p></div>
+          <div class="row-gap">
+            <select id="r2-select" class="input"></select>
+            <input id="r2-prefix" class="input" placeholder="前缀过滤，如 files/" />
+            <button id="btn-r2-load" class="btn">查询</button>
+            <label class="btn primary" style="cursor:pointer">
+              上传文件
+              <input id="r2-upload" type="file" hidden />
+            </label>
+          </div>
+        </div>
+        <div id="r2-usage" class="stats-bar"></div>
+        <div id="r2-prefix-pills" class="row-gap" style="margin-bottom:10px"></div>
+        <div class="split">
+          <div class="card detail-card">
+            <div id="r2-objects" class="table-wrap"></div>
+          </div>
+          <div class="card list-card" style="width:360px">
+            <h3>文件预览</h3>
+            <div id="r2-preview" class="preview-box muted">点击左侧任意文件预览或下载</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Logs & 24h Metrics -->
+      <section class="panel" id="tab-logs">
+        <div class="panel-head">
+          <div><h1>日志归档、实时 Tail 与 24h 指标</h1><p class="section-description">查看运行指标与请求详情，实时日志自动归档到本地。</p></div>
+          <div class="row-gap">
+            <select id="log-worker-select" class="input"></select>
+            <input id="log-search" class="input" placeholder="搜索历史日志关键词…" />
+            <label class="muted" style="display:flex;align-items:center;gap:6px">
+              <input id="log-only-err" type="checkbox" /> 仅看错误
+            </label>
+            <button id="btn-log-hist" class="btn">查历史归档</button>
+            <button id="btn-log-toggle" class="btn primary">开始实时 Tail</button>
+            <button id="btn-log-clear" class="btn">清屏</button>
+          </div>
+        </div>
+        <div id="worker-metrics" class="stats-bar"></div>
+        <div id="log-status" class="muted" style="margin-bottom:8px">未连接实时流（历史日志已自动保存在本地）</div>
+        <div class="split">
+          <div id="log-console" class="log-console"></div>
+          <div class="card list-card" style="width:380px">
+            <h3>结构化日志详情</h3>
+            <pre id="log-detail" class="preview-box muted">点击左侧任意日志查看完整请求与堆栈</pre>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="workspace-footer" id="ops-footer" hidden>
+    <span><span class="local-dot" aria-hidden="true"></span>本地工作台 <code id="local-address">127.0.0.1</code></span>
+    <span>Cloudflare OAuth · 过期自动续期</span>
+  </footer>
+
+  <!-- Ctrl+K 全局命令面板 -->
+  <div id="cmdk-overlay" class="cmdk-overlay" hidden role="dialog" aria-modal="true" aria-label="快速命令与跳转">
+    <div class="cmdk-dialog">
+      <div class="cmdk-input-row">
+        <span class="cmdk-icon" aria-hidden="true">⌘</span>
+        <input id="cmdk-input" class="cmdk-input" placeholder="输入项目、数据库引擎、表名或操作…" autocomplete="off" />
+        <kbd class="cmdk-esc">Esc</kbd>
+      </div>
+      <div id="cmdk-list" class="cmdk-list" role="listbox"></div>
+      <div class="cmdk-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 确认 · <kbd>Esc</kbd> 关闭</span>
+        <span>nicePro Studio</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6 步交互式使用向导（聚光灯高亮 + 步骤总览） -->
+  <div id="tour-layer" class="tour-layer" hidden role="dialog" aria-modal="true" aria-labelledby="tour-title">
+    <div id="tour-backdrop" class="tour-backdrop" aria-hidden="true"></div>
+    <div id="tour-spotlight" class="tour-spotlight" aria-hidden="true"></div>
+    <div id="tour-card" class="tour-card">
+      <div class="tour-head">
+        <div class="row-gap" style="gap:6px">
+          <span id="tour-step-badge" class="badge blue">第 1 步 / 共 6 步</span>
+          <button type="button" id="tour-toggle-all" class="tour-link-btn" aria-expanded="false">查看全部步骤</button>
+        </div>
+        <button type="button" id="tour-close" class="icon-btn" title="关闭向导 (Esc)" aria-label="关闭向导">×</button>
+      </div>
+      <div id="tour-dots" class="tour-dots" role="tablist" aria-label="向导步骤"></div>
+      <div id="tour-step-body" class="tour-body">
+        <h3 id="tour-title" class="tour-title"></h3>
+        <p id="tour-desc" class="tour-desc"></p>
+        <div id="tour-tips" class="tour-tips"></div>
+        <div id="tour-action-row" class="tour-action-row" hidden>
+          <button type="button" id="tour-try-btn" class="btn sm blue"></button>
+          <span id="tour-action-note" class="muted"></span>
+        </div>
+      </div>
+      <div id="tour-overview-list" class="tour-overview-list" hidden></div>
+      <div class="tour-foot">
+        <button type="button" id="tour-skip" class="tour-link-btn">跳过并记住</button>
+        <div class="row-gap" style="gap:6px">
+          <button type="button" id="tour-prev" class="btn sm">← 上一步</button>
+          <button type="button" id="tour-next" class="btn sm primary">下一步 →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

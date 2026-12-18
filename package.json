@@ -15,6 +15,7 @@
     "probe:workers": "pnpm --filter @nicepro/runtime-workers run probe:bundle",
     "audit:drafts": "pnpm --filter @nicepro/config run audit:drafts",
     "nicepro": "node apps/cli/dist/index.js",
+    "cockpit": "node apps/cli/dist/index.js cockpit",
     "pack:hamsternest-sdk": "node scripts/build-hamsternest-sdk.mjs",
     "start:hamsternest": "node scripts/dev-hamsternest.mjs",
     "start:prompts": "node scripts/dev-prompts.mjs"

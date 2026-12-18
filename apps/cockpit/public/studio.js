@@ -1,0 +1,2265 @@
+import { $, api, esc, fmtBytes, state, toast } from "./core.js";
+import { loadProjects, activateProject } from "./projects.js";
+import { switchTab } from "./app.js";
+import { startTour } from "./tour.js";
+
+const SENSITIVE_COL_RE = /secret|encrypted|password|passwd|token_hash|private_key|api_key|credential/i;
+const SQL_HIST_KEY = "nicepro-studio-sql-history-v1";
+const SIDEBAR_WIDTH_KEY = "nicepro-studio-sidebar-width";
+
+const studioState = {
+  projectId: "",
+  overview: null,
+  sources: [],
+  activeSourceId: "",
+  workMode: "data", // "data" | "schema" | "sql" | "compare"
+  activeItemType: "table", // "table" | "view" | "sql"
+  activeTable: "",
+  activeViewId: "",
+  layout: "table", // "table" | "cards" | "timeline"
+  userLockedLayout: false,
+  page: 1,
+  limit: 50,
+  total: 0,
+  sortCol: "",
+  sortDir: "DESC",
+  lastResult: null,
+  inspectedRow: null,
+  inspectedRowIndex: -1,
+  inspectorMode: "fields",
+  addPreset: "sqlite",
+  tabs: [], // { key, engine, shortEngine, title, sourceId, itemType, table, viewId, workMode }
+  activeTabKey: "",
+  compareOnlyDiff: false,
+  lastCompareData: null,
+  tableFilter: "",
+  searchTimer: null,
+  revision: 0,
+  timer: null,
+};
+
+function getActiveSource() {
+  return studioState.sources.find((s) => s.id === studioState.activeSourceId) || null;
+}
+
+function shortEngineTag(kind) {
+  return { sqlite: "SQLite", postgres: "PG", libsql: "libSQL", d1: "D1", nicepro_http: "API" }[kind] || kind;
+}
+
+function shortSourceName(src) {
+  return src.label.replace(/^(SQLite|PostgreSQL|libSQL|Cloudflare D1)\s*[·-]\s*/i, "") || src.engine_label;
+}
+
+function fmtNum(val) {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return "—";
+  return Number(val).toLocaleString("zh-CN");
+}
+
+function fmtTime(val) {
+  if (!val) return "";
+  const s = String(val);
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) return s.replace("T", " ").slice(0, 19);
+  return s;
+}
+
+function statusTone(val) {
+  const s = String(val ?? "").toLowerCase();
+  if (/(ok|success|succeed|complet|active|healthy|ready|resolved|approved|done|online|200)/.test(s)) return "ok";
+  if (/(fail|err|dead|reject|500|403|401|critical|offline)/.test(s)) return "err";
+  if (/(pend|wait|open|run|warn|cool|retry|doing|needs_env|uninit|binding)/.test(s)) return "warn";
+  return "gray";
+}
+
+function shortSourceStatus(src) {
+  switch (src.status) {
+    case "online": {
+      const known = (src.tables || []).filter((t) => typeof t.row_count === "number" && t.row_count >= 0);
+      if (src.category === "sql" && known.length) {
+        const rows = known.reduce((a, t) => a + (t.row_count || 0), 0);
+        return { cls: "ok", text: `${fmtNum(rows)} 行` };
+      }
+      return { cls: "ok", text: src.latency_ms != null ? `${src.latency_ms}ms` : "在线" };
+    }
+    case "ready": {
+      const known = (src.tables || []).filter((t) => typeof t.row_count === "number" && t.row_count >= 0);
+      if (src.category === "sql" && known.length) {
+        const rows = known.reduce((a, t) => a + (t.row_count || 0), 0);
+        return { cls: "ok", text: `${fmtNum(rows)} 行` };
+      }
+      return { cls: "blue", text: "就绪" };
+    }
+    case "needs_env": return { cls: "warn", text: "缺 env" };
+    case "uninitialized": return { cls: "warn", text: "未建库" };
+    case "binding_only": return { cls: "gray", text: "仅 Workers" };
+    default: return { cls: "err", text: "离线" };
+  }
+}
+
+function parseMaybeJson(val) {
+  if (val && typeof val === "object") return val;
+  if (typeof val === "string") {
+    const t = val.trim();
+    if ((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))) {
+      try { return JSON.parse(t); } catch { return null; }
+    }
+  }
+  return null;
+}
+
+/** 零依赖轻量 JSON 语法着色 */
+function highlightJsonHtml(value) {
+  const raw = esc(JSON.stringify(value, null, 2));
+  return raw.replace(
+    /(&quot;(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\&])*?&quot;(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g,
+    (match) => {
+      let cls = "json-num";
+      if (match.startsWith("&quot;")) {
+        cls = match.endsWith(":") ? "json-key" : "json-str";
+      } else if (/true|false/.test(match)) {
+        cls = "json-bool";
+      } else if (match === "null") {
+        cls = "json-null";
+      }
+      return `<span class="${cls}">${match}</span>`;
+    }
+  );
+}
+
+async function copyText(text, label = "内容") {
+  try {
+    await navigator.clipboard.writeText(String(text ?? ""));
+    toast(`已复制${label}`);
+  } catch {
+    toast("复制失败，请检查剪贴板权限");
+  }
+}
+
+function formatCellHtml(col, val, opts = {}) {
+  if (val === null || val === undefined) return `<span class="cell-null">NULL</span>`;
+  if (val === "[已脱敏]") return `<span class="cell-redacted">已脱敏</span>`;
+  if (typeof val === "boolean") {
+    return `<span class="badge ${val ? "ok" : "gray"}">${val ? "true" : "false"}</span>`;
+  }
+  if (opts.isStatus && val !== "") {
+    return `<span class="badge ${statusTone(val)}">${esc(val)}</span>`;
+  }
+  const parsed = parseMaybeJson(val);
+  if (parsed !== null) {
+    const label = Array.isArray(parsed)
+      ? `[${parsed.length} 项]`
+      : `{${Object.keys(parsed).length} 字段}`;
+    return `<span class="cell-json" data-json-col="${esc(col)}" title="点击定位并展开 JSON">${esc(label)}</span>`;
+  }
+  const str = String(val);
+  if (opts.isTime) return `<span class="mono">${esc(fmtTime(str))}</span>`;
+  if (/^https?:\/\/\S+$/i.test(str)) {
+    let short = str;
+    try {
+      const u = new URL(str);
+      short = `${u.hostname}${u.pathname.length > 26 ? `${u.pathname.slice(0, 26)}…` : u.pathname}`;
+    } catch {}
+    if (opts.clickableLink) {
+      return `<a class="cell-url" href="${esc(str)}" target="_blank" rel="noopener noreferrer">${esc(str)} ↗</a>`;
+    }
+    return `<span class="cell-url" title="${esc(str)}">${esc(short)}</span>`;
+  }
+  return esc(str);
+}
+
+function formatShortPlain(val) {
+  if (val === null || val === undefined) return "NULL";
+  if (val === "[已脱敏]") return "已脱敏";
+  const parsed = parseMaybeJson(val);
+  if (parsed !== null) {
+    return Array.isArray(parsed) ? `[${parsed.length} 项]` : `{${Object.keys(parsed).length} 字段}`;
+  }
+  const s = String(val);
+  return s.length > 48 ? `${s.slice(0, 48)}…` : s;
+}
+
+/* ==================== LOCAL SQL HISTORY ==================== */
+
+function loadLocalSqlHistory() {
+  try {
+    const raw = localStorage.getItem(SQL_HIST_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function recordLocalSqlHistory(sql) {
+  const clean = sql.trim();
+  if (!clean) return;
+  const list = loadLocalSqlHistory().filter((x) => x !== clean);
+  list.unshift(clean);
+  try { localStorage.setItem(SQL_HIST_KEY, JSON.stringify(list.slice(0, 12))); } catch {}
+  renderSqlHistoryChips();
+}
+
+function renderSqlHistoryChips() {
+  const box = $("#studio-sql-history-wrap");
+  if (!box) return;
+  const hist = loadLocalSqlHistory();
+  box.textContent = "";
+  if (!hist.length) return;
+  const lbl = document.createElement("span");
+  lbl.className = "muted";
+  lbl.textContent = "最近：";
+  box.append(lbl);
+  for (const sql of hist.slice(0, 4)) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn sm db-sql-hist-chip";
+    btn.textContent = sql.length > 34 ? `${sql.slice(0, 34)}…` : sql;
+    btn.title = sql;
+    btn.onclick = () => {
+      $("#studio-sql-input").value = sql;
+      runStudioSql();
+    };
+    box.append(btn);
+  }
+}
+
+/* ==================== CROSS-DB OPEN TABS ==================== */
+
+function touchTab(tab) {
+  const existingIdx = studioState.tabs.findIndex((t) => t.key === tab.key);
+  if (existingIdx >= 0) {
+    studioState.tabs[existingIdx] = { ...studioState.tabs[existingIdx], ...tab };
+  } else {
+    studioState.tabs.push(tab);
+    if (studioState.tabs.length > 8) studioState.tabs.shift();
+  }
+  studioState.activeTabKey = tab.key;
+  renderTabsBar();
+}
+
+function closeTab(key) {
+  const idx = studioState.tabs.findIndex((t) => t.key === key);
+  if (idx < 0) return;
+  studioState.tabs.splice(idx, 1);
+  if (studioState.activeTabKey === key) {
+    const next = studioState.tabs[Math.max(0, idx - 1)];
+    if (next) {
+      activateTab(next);
+    } else {
+      studioState.activeTabKey = "";
+      renderTabsBar();
+    }
+  } else {
+    renderTabsBar();
+  }
+}
+
+function activateTab(tab) {
+  studioState.activeTabKey = tab.key;
+  renderTabsBar();
+  if (tab.workMode === "compare") {
+    openComparisonView();
+    return;
+  }
+  if (tab.sourceId && tab.sourceId !== studioState.activeSourceId) {
+    selectSource(tab.sourceId, {
+      table: tab.itemType === "table" ? tab.table : undefined,
+      viewId: tab.itemType === "view" ? tab.viewId : undefined,
+    });
+    return;
+  }
+  if (tab.itemType === "table" && tab.table) {
+    runTableBrowse(tab.table, 1);
+  } else if (tab.itemType === "view" && tab.viewId) {
+    runStudioView(tab.viewId);
+  }
+}
+
+function renderTabsBar() {
+  const bar = $("#studio-tabs-bar");
+  if (!bar) return;
+  if (studioState.tabs.length <= 1) {
+    bar.hidden = true;
+    bar.textContent = "";
+    return;
+  }
+  bar.hidden = false;
+  bar.textContent = "";
+  for (const tab of studioState.tabs) {
+    const active = tab.key === studioState.activeTabKey;
+    const el = document.createElement("div");
+    el.className = `db-tab${active ? " active" : ""}`;
+    el.setAttribute("role", "tab");
+    el.setAttribute("aria-selected", String(active));
+    el.tabIndex = 0;
+    el.title = tab.subtitle ? `${tab.title} · ${tab.subtitle}` : tab.title;
+    el.innerHTML = `
+      ${tab.workMode === "compare" ? `<span class="db-tab-ico" aria-hidden="true">⇄</span>` : `<span class="db-eng-dot" data-engine="${esc(tab.engine)}" aria-hidden="true"></span>`}
+      <span class="db-tab-name">${esc(tab.title)}</span>
+      ${tab.subtitle ? `<span class="db-tab-sub">${esc(tab.subtitle)}</span>` : ""}
+      <button type="button" class="db-tab-close" aria-label="关闭标签">×</button>`;
+    el.onclick = (e) => {
+      if (e.target.closest(".db-tab-close")) {
+        e.stopPropagation();
+        closeTab(tab.key);
+        return;
+      }
+      activateTab(tab);
+    };
+    el.onauxclick = (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        closeTab(tab.key);
+      }
+    };
+    bar.append(el);
+  }
+}
+
+/* ==================== TOOLBAR & STATUSBAR SYNC ==================== */
+
+function syncToolbarControls() {
+  const src = getActiveSource();
+  const isSql = Boolean(src && src.category === "sql");
+  const isCompare = studioState.workMode === "compare";
+
+  const sqlTab = $("#btn-studio-mode-sql");
+  if (sqlTab) sqlTab.hidden = !isSql;
+
+  document.querySelectorAll("[data-work-mode]").forEach((btn) => {
+    const active = !isCompare && btn.dataset.workMode === studioState.workMode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+
+  const styleGroup = $("#studio-view-style-group");
+  if (styleGroup) styleGroup.hidden = studioState.workMode !== "data";
+
+  document.querySelectorAll("[data-studio-layout]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.studioLayout === studioState.layout);
+  });
+
+  const sqlDrawer = $("#studio-sql-drawer");
+  if (sqlDrawer) sqlDrawer.hidden = !(studioState.workMode === "sql" && isSql);
+
+  const searchWrap = $("#studio-search-wrap");
+  if (searchWrap) searchWrap.hidden = isCompare || studioState.workMode === "schema";
+  const searchClear = $("#btn-studio-search-clear");
+  if (searchClear) searchClear.hidden = !$("#studio-search")?.value?.trim();
+
+  const d1EditBtn = $("#btn-studio-open-d1-edit");
+  if (d1EditBtn) {
+    d1EditBtn.hidden = !(src && src.kind === "d1" && state.activeProject?.d1_id);
+  }
+
+  const engChip = $("#studio-active-engine");
+  if (engChip) {
+    if (isCompare) {
+      engChip.hidden = false;
+      engChip.dataset.engine = "postgres";
+      engChip.textContent = "多库对拍";
+    } else if (src) {
+      engChip.hidden = false;
+      engChip.dataset.engine = src.kind;
+      engChip.textContent = src.engine_label;
+    } else {
+      engChip.hidden = true;
+    }
+  }
+
+  const statusTarget = $("#studio-status-target");
+  const statusAction = $("#btn-studio-status-action");
+  if (statusTarget) {
+    if (isCompare) {
+      statusTarget.textContent = `跨库一致性对拍 · ${studioState.sources.filter((s) => s.category === "sql").length} 个 SQL 引擎`;
+      if (statusAction) statusAction.hidden = true;
+    } else if (src) {
+      const parts = [src.target_summary, src.transport];
+      if (src.size_bytes) parts.push(fmtBytes(src.size_bytes));
+      if (src.latency_ms != null) parts.push(`${src.latency_ms}ms`);
+      statusTarget.textContent = parts.filter(Boolean).join(" · ");
+      if (statusAction) {
+        if (src.kind === "d1" && state.activeProject?.d1_id) {
+          statusAction.hidden = false;
+          statusAction.textContent = "在 D1 编辑器中修改 / Time Travel ↗";
+          statusAction.onclick = () => switchTab("d1");
+        } else if (src.kind === "sqlite" && src.target_summary) {
+          statusAction.hidden = false;
+          statusAction.textContent = "复制目标名";
+          statusAction.onclick = () => copyText(src.target_summary, "数据库文件名");
+        } else {
+          statusAction.hidden = true;
+        }
+      }
+    } else {
+      statusTarget.textContent = location.host;
+      if (statusAction) statusAction.hidden = true;
+    }
+  }
+
+  const limitSel = $("#studio-limit-select");
+  if (limitSel) {
+    limitSel.hidden = !(studioState.workMode === "data" && studioState.activeItemType === "table" && studioState.total > 0);
+    limitSel.value = String(studioState.limit);
+  }
+}
+
+function updatePager() {
+  const pager = $("#studio-pager");
+  const limitSel = $("#studio-limit-select");
+  const showTableMeta = studioState.workMode === "data" && studioState.activeItemType === "table" && studioState.total > 0;
+  if (limitSel) limitSel.hidden = !showTableMeta;
+  if (!showTableMeta) {
+    pager.hidden = true;
+    return;
+  }
+  const pages = Math.max(1, Math.ceil(studioState.total / studioState.limit));
+  pager.hidden = pages <= 1;
+  $("#studio-page-info").textContent = `${studioState.page} / ${pages}`;
+  $("#btn-studio-prev").disabled = studioState.page <= 1;
+  $("#btn-studio-next").disabled = studioState.page >= pages;
+}
+
+/* ==================== LEFT SIDEBAR: DB TREE + TABLES ==================== */
+
+function renderSourceList() {
+  const listEl = $("#studio-source-list");
+  const compareBtn = $("#btn-studio-compare");
+  const sources = studioState.sources;
+  const sqlCount = sources.filter((s) => s.category === "sql").length;
+
+  if (compareBtn) {
+    compareBtn.hidden = sqlCount < 2;
+    compareBtn.classList.toggle("active", studioState.workMode === "compare");
+  }
+
+  if (!sources.length) {
+    listEl.innerHTML = `<div class="db-side-empty">未发现数据库<br>点右上 <strong>+</strong> 挂载</div>`;
+    return;
+  }
+
+  listEl.textContent = "";
+  for (const src of sources) {
+    const selected = studioState.workMode !== "compare" && src.id === studioState.activeSourceId;
+    const st = shortSourceStatus(src);
+    const row = document.createElement("div");
+    row.className = `db-source-row${selected ? " active" : ""}`;
+    row.dataset.engine = src.kind;
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", String(selected));
+    row.tabIndex = 0;
+    row.title = `${src.label}\n${src.target_summary}\n${src.status_text}`;
+
+    const shortName = shortSourceName(src);
+    row.innerHTML = `
+      <span class="db-eng-dot" data-engine="${esc(src.kind)}" aria-hidden="true"></span>
+      <span class="db-source-main">
+        <span class="db-source-title">
+          <strong>${esc(shortName)}</strong>
+          ${src.active ? `<em class="db-primary-tag">主</em>` : ""}
+        </span>
+        <span class="db-source-kind">${esc(src.engine_label)}${src.category === "http" ? " · 接口" : ""}</span>
+      </span>
+      <span class="db-source-right">
+        <span class="db-status-tag tone-${st.cls}">${esc(st.text)}</span>
+        ${src.editable ? `<button type="button" class="db-del-btn" data-del-src="${esc(src.id)}" title="移除此数据源" aria-label="移除">×</button>` : ""}
+      </span>`;
+
+    row.onclick = (e) => {
+      if (e.target.closest("[data-del-src]")) return;
+      selectSource(src.id);
+    };
+    row.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        selectSource(src.id);
+      }
+    };
+
+    const delBtn = row.querySelector("[data-del-src]");
+    if (delBtn) {
+      delBtn.onclick = async (e) => {
+        e.stopPropagation();
+        if (!confirm(`确定移除数据源「${src.label}」？（不会删除实际数据库）`)) return;
+        try {
+          await api(
+            `/api/projects/${encodeURIComponent(state.activeProject.id)}/sources/${encodeURIComponent(src.id)}`,
+            { method: "DELETE" }
+          );
+          toast(`已移除「${src.label}」`);
+          await loadStudioOverview();
+        } catch (err) {
+          toast(`移除失败：${err.message}`);
+        }
+      };
+    }
+
+    listEl.append(row);
+  }
+}
+
+function renderTableAndViewTree() {
+  const src = getActiveSource();
+  const tableList = $("#studio-table-list");
+  const tablesCount = $("#studio-tables-count");
+  const filterInput = $("#studio-table-filter");
+  const viewsGroup = $("#studio-views-group");
+  const viewList = $("#studio-view-list");
+  const railEng = $("#studio-rail-engine");
+  const railSum = $("#studio-rail-summary");
+  const railStatus = $("#studio-rail-status");
+  const capsEl = $("#studio-engine-caps");
+  const kvEl = $("#studio-engine-kv");
+
+  if (!src) {
+    tablesCount.textContent = "0";
+    if (filterInput) filterInput.hidden = true;
+    tableList.innerHTML = `<div class="db-side-empty">请先在上方选择数据库</div>`;
+    viewsGroup.hidden = true;
+    railEng.textContent = "未选择";
+    railSum.textContent = "";
+    railStatus.textContent = "";
+    capsEl.textContent = "";
+    kvEl.textContent = "";
+    return;
+  }
+
+  const allTables = src.tables || [];
+  tablesCount.textContent = String(allTables.length);
+  if (filterInput) {
+    filterInput.hidden = allTables.length <= 6;
+    if (allTables.length <= 6) {
+      studioState.tableFilter = "";
+      filterInput.value = "";
+    }
+  }
+
+  const kw = studioState.tableFilter.trim().toLowerCase();
+  const tables = kw
+    ? allTables.filter(
+        (t) =>
+          t.name.toLowerCase().includes(kw) ||
+          (t.label && t.label.toLowerCase().includes(kw))
+      )
+    : allTables;
+
+  tableList.textContent = "";
+  if (!tables.length) {
+    tableList.innerHTML = `<div class="db-side-empty">${kw ? "无匹配的表名" : src.category === "sql" ? "暂无数据表，可点 ↻ 探查" : "该接口源未声明表"}</div>`;
+  } else {
+    const maxRows = Math.max(1, ...allTables.map((t) => (typeof t.row_count === "number" && t.row_count > 0 ? t.row_count : 0)));
+    for (const t of tables) {
+      const active =
+        studioState.workMode !== "compare" &&
+        studioState.activeItemType === "table" &&
+        studioState.activeTable === t.name;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `db-nav-item${active ? " active" : ""}`;
+      const rowText = t.row_count === null || t.row_count === undefined ? "—" : t.row_count < 0 ? "?" : fmtNum(t.row_count);
+      const pct = typeof t.row_count === "number" && t.row_count > 0 ? Math.max(4, Math.round((t.row_count / maxRows) * 100)) : 0;
+      btn.innerHTML = `
+        <span class="db-nav-top">
+          <span class="db-nav-name mono">${esc(t.name)}</span>
+          <span class="db-nav-cnt mono">${esc(rowText)}</span>
+        </span>
+        ${t.label && t.label !== t.name ? `<span class="db-nav-sub">${esc(t.label)}</span>` : ""}
+        ${pct > 0 ? `<span class="db-nav-bar"><span class="db-nav-fill" data-engine="${esc(src.kind)}" style="width:${pct}%"></span></span>` : ""}`;
+      btn.onclick = () => {
+        if (src.category === "sql") {
+          if (["needs_env", "binding_only", "uninitialized", "offline"].includes(src.status)) {
+            studioState.activeItemType = "table";
+            studioState.activeTable = t.name;
+            studioState.workMode = "data";
+            renderTableAndViewTree();
+            syncToolbarControls();
+            $("#studio-active-name").textContent = `${t.name}`;
+            $("#studio-meta").textContent = src.status_text;
+            renderUnavailableState(src);
+            return;
+          }
+          if (studioState.workMode === "sql") {
+            $("#studio-sql-input").value = `SELECT * FROM "${t.name.replace(/"/g, '""')}" LIMIT 50;`;
+            runStudioSql();
+            return;
+          }
+          if (studioState.workMode === "schema") {
+            studioState.activeItemType = "table";
+            studioState.activeTable = t.name;
+            renderTableAndViewTree();
+            renderSchemaView();
+            return;
+          }
+          studioState.sortCol = "";
+          studioState.sortDir = "DESC";
+          runTableBrowse(t.name, 1);
+        } else {
+          const matchedView = (src.views || []).find((v) => v.table === t.name || v.id.endsWith(`-${t.name}`));
+          if (matchedView) runStudioView(matchedView.id);
+          else toast(`HTTP API 源仅支持通过已声明的快捷视图读取`);
+        }
+      };
+      tableList.append(btn);
+    }
+  }
+
+  const views = src.views || [];
+  viewsGroup.hidden = views.length === 0;
+  viewList.textContent = "";
+  for (const v of views) {
+    const active =
+      studioState.workMode !== "compare" &&
+      studioState.activeItemType === "view" &&
+      studioState.activeViewId === v.id;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `db-nav-item${active ? " active" : ""}`;
+    const tag = v.layout === "cards" ? "卡" : v.layout === "timeline" ? "时" : "表";
+    btn.innerHTML = `
+      <span class="db-nav-top">
+        <span class="db-nav-name">${esc(v.title)}</span>
+        <span class="db-nav-cnt">${tag}</span>
+      </span>`;
+    btn.onclick = () => {
+      studioState.userLockedLayout = false;
+      runStudioView(v.id);
+    };
+    viewList.append(btn);
+  }
+
+  railEng.textContent = src.engine_label;
+  railEng.dataset.engine = src.kind;
+  railSum.textContent = src.size_bytes ? fmtBytes(src.size_bytes) : src.dialect;
+  railStatus.textContent = src.error ? `${src.status_text}：${src.error}` : src.status_text;
+  railStatus.className = `studio-rail-status ${src.error ? "err" : "muted"}`;
+  capsEl.innerHTML = (src.capabilities || [])
+    .map(
+      (c) =>
+        `<span class="badge ${c.supported ? "ok" : "gray"}">${c.supported ? "✓" : "✕"} ${esc(c.label)}</span>`
+    )
+    .join("");
+  const kvs = [
+    ["引擎", src.engine_label],
+    ["方言", src.dialect],
+    ["传输", src.transport],
+    ["目标", src.target_summary],
+    ...(src.dataset_id ? [["Dataset", src.dataset_id]] : []),
+  ];
+  kvEl.innerHTML = kvs.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="mono">${esc(v)}</dd>`).join("");
+
+  const savedBox = $("#studio-saved-queries");
+  if (savedBox) {
+    const queries = studioState.overview?.saved_queries || [];
+    savedBox.textContent = "";
+    if (queries.length) {
+      const lbl = document.createElement("span");
+      lbl.className = "muted";
+      lbl.textContent = "常用：";
+      savedBox.append(lbl);
+      for (const q of queries) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn sm";
+        b.textContent = q.label;
+        b.title = q.sql;
+        b.onclick = () => {
+          $("#studio-sql-input").value = q.sql;
+          runStudioSql();
+        };
+        savedBox.append(b);
+      }
+    }
+  }
+  renderSqlHistoryChips();
+}
+
+/* ==================== SKELETON LOADER ==================== */
+
+function renderTableSkeleton() {
+  const canvas = $("#studio-canvas");
+  const rows = Array.from({ length: 6 })
+    .map(
+      () => `<tr>
+        <td><span class="skel skel-xs"></span></td>
+        <td><span class="skel skel-sm"></span></td>
+        <td><span class="skel skel-lg"></span></td>
+        <td><span class="skel skel-md"></span></td>
+        <td><span class="skel skel-sm"></span></td>
+        <td><span class="skel skel-md"></span></td>
+      </tr>`
+    )
+    .join("");
+  canvas.innerHTML = `<div class="db-grid-wrap"><table class="db-data-table"><tbody>${rows}</tbody></table></div>`;
+}
+
+/* ==================== MAIN CANVAS RENDERERS ==================== */
+
+function renderUnavailableState(src) {
+  const canvas = $("#studio-canvas");
+  let guideHtml = "";
+  if (src.status === "needs_env") {
+    const envMatch = src.status_text.match(/env:([A-Za-z0-9_]+)/);
+    const varName = envMatch?.[1] || "NICEPRO_PG_DSN";
+    const cmdText = `$env:${varName} = "postgres://user:pass@127.0.0.1:5432/dbname"\npnpm nicepro cockpit`;
+    guideHtml = `
+      <div class="db-guide-cmd">
+        <div class="row-gap" style="justify-content:space-between;margin-bottom:6px">
+          <span class="muted">设置环境变量后重启 Cockpit 即可直连（严禁明文落盘）：</span>
+          <button type="button" class="btn sm" id="btn-copy-env-cmd">复制命令</button>
+        </div>
+        <pre class="mono">${esc(cmdText)}</pre>
+      </div>`;
+  } else if (src.status === "binding_only") {
+    guideHtml = `<p class="muted">Cloudflare D1 Binding 仅在 Workers 运行时注入。如需本地直连查看，可点击左侧 <strong>+</strong> 添加 D1 REST 源，或通过项目绑定 Cloudflare D1。</p>`;
+  } else if (src.kind === "nicepro_http") {
+    guideHtml = `<p class="muted">nicePro HTTP 服务未在 <code>${esc(src.target_summary)}</code> 响应。启动 <code>pnpm nicepro serve</code> 后点击右上 ↻ 即可查数。</p>`;
+  } else {
+    guideHtml = `<p class="muted">${esc(src.error || src.status_text)}</p>`;
+  }
+
+  const declared = src.tables || [];
+  const declaredHtml = declared.length
+    ? `<div class="db-declared-preview">
+        <div class="db-side-label" style="margin-bottom:8px">已声明数据表（${declared.length} 张）</div>
+        <div class="db-declared-chips">${declared.map((t) => `<span class="db-decl-chip"><code class="mono">${esc(t.name)}</code>${t.label && t.label !== t.name ? `<span>${esc(t.label)}</span>` : ""}</span>`).join("")}</div>
+      </div>`
+    : "";
+
+  canvas.innerHTML = `
+    <div class="db-state-center">
+      <div class="db-state-card" data-engine="${esc(src.kind)}">
+        <div class="row-gap" style="justify-content:space-between">
+          <span class="engine-chip" data-engine="${esc(src.kind)}">${esc(src.engine_label)}</span>
+          <span class="badge ${shortSourceStatus(src).cls}">${esc(src.status_text)}</span>
+        </div>
+        <h2>${esc(src.label)}</h2>
+        <div class="muted mono" style="font-size:12px">${esc(src.target_summary)} · ${esc(src.transport)}</div>
+        ${guideHtml}
+        <div class="row-gap" style="margin-top:4px">
+          <button type="button" class="btn sm primary" id="btn-state-retry">重新探查连接</button>
+          <div class="studio-caps-wrap" style="margin:0">${(src.capabilities || []).map((c) => `<span class="badge ${c.supported ? "ok" : "gray"}">${c.supported ? "✓" : "✕"} ${esc(c.label)}</span>`).join("")}</div>
+        </div>
+        ${declaredHtml}
+      </div>
+    </div>`;
+
+  canvas.querySelector("#btn-state-retry")?.addEventListener("click", () => selectSource(src.id));
+  canvas.querySelector("#btn-copy-env-cmd")?.addEventListener("click", () => {
+    const pre = canvas.querySelector(".db-guide-cmd pre");
+    if (pre) copyText(pre.textContent, "环境变量启动命令");
+  });
+}
+
+function renderSchemaView() {
+  const canvas = $("#studio-canvas");
+  const src = getActiveSource();
+  if (!src) {
+    canvas.innerHTML = `<div class="empty-state">请先在左侧选择一个数据库</div>`;
+    return;
+  }
+
+  const tables = src.tables || [];
+  const activeTbl = tables.find((t) => t.name === studioState.activeTable) || tables[0];
+  const sorted = [...tables].sort((a, b) => (b.row_count || 0) - (a.row_count || 0));
+  const totalRows = sorted.reduce((acc, t) => acc + (typeof t.row_count === "number" && t.row_count > 0 ? t.row_count : 0), 0);
+  const maxRows = Math.max(1, ...sorted.map((t) => (typeof t.row_count === "number" && t.row_count > 0 ? t.row_count : 0)));
+
+  $("#studio-active-name").textContent = activeTbl ? `${activeTbl.name} · 表结构` : `${src.label} · 表结构`;
+  $("#studio-meta").textContent = `${tables.length} 张表 · 共 ${fmtNum(totalRows)} 行`;
+
+  const distHtml = sorted.length
+    ? sorted
+        .map((t) => {
+          const cnt = typeof t.row_count === "number" && t.row_count >= 0 ? t.row_count : null;
+          const pct = cnt ? Math.max(3, Math.round((cnt / maxRows) * 100)) : 0;
+          const share = cnt !== null && totalRows > 0 ? `${Math.round((cnt / totalRows) * 100)}%` : "";
+          return `<button type="button" class="studio-dist-row${activeTbl?.name === t.name ? " active" : ""}" data-schema-table="${esc(t.name)}">
+            <span class="studio-dist-name">
+              <strong class="mono">${esc(t.name)}</strong>
+              <small>${esc(t.label !== t.name ? t.label : t.description || "数据表")}</small>
+            </span>
+            <span class="studio-dist-track"><span class="studio-dist-fill" data-engine="${esc(src.kind)}" style="width:${pct}%"></span></span>
+            <span class="studio-dist-val mono">${cnt === null ? "未探查" : `${fmtNum(cnt)} 行`}${share ? ` <em>${share}</em>` : ""}</span>
+          </button>`;
+        })
+        .join("")
+    : `<div class="muted" style="padding:12px">暂无数据表</div>`;
+
+  const colsHtml = activeTbl?.columns?.length
+    ? `<div class="table-wrap"><table>
+        <thead><tr><th>列名</th><th>类型</th><th>约束</th><th>特性</th></tr></thead>
+        <tbody>${activeTbl.columns
+          .map((c) => {
+            const isJson = (activeTbl.json_columns || []).includes(c.name) || /json/i.test(c.type || "");
+            const isSecret = SENSITIVE_COL_RE.test(c.name);
+            const badges = [];
+            if (isJson) badges.push(`<span class="badge ok">${/jsonb/i.test(c.type || "") ? "JSONB" : "JSON"}</span>`);
+            if (isSecret) badges.push(`<span class="badge warn">自动脱敏</span>`);
+            return `<tr>
+              <td class="mono"><strong>${esc(c.name)}</strong></td>
+              <td class="mono">${esc(c.type || "TEXT")}</td>
+              <td>${c.pk ? `<span class="badge blue">PK</span>` : c.nullable === false ? `<span class="badge gray">NOT NULL</span>` : `<span class="muted">NULL</span>`}</td>
+              <td>${badges.length ? badges.join(" ") : `<span class="muted">—</span>`}</td>
+            </tr>`;
+          })
+          .join("")}</tbody>
+      </table></div>`
+    : `<div class="empty-state"><strong>尚未读取列元数据</strong>请确认数据库在线后点击左侧 ↻ 探查。</div>`;
+
+  canvas.innerHTML = `
+    <div class="db-padded">
+      <div class="db-schema-stats">
+        <div class="db-schema-stat"><span class="muted">数据表</span><strong class="mono">${tables.length}</strong></div>
+        <div class="db-schema-stat"><span class="muted">总记录数</span><strong class="mono">${fmtNum(totalRows)}</strong></div>
+        <div class="db-schema-stat"><span class="muted">当前表列数</span><strong class="mono">${activeTbl?.columns?.length ?? "—"}</strong></div>
+        <div class="db-schema-stat"><span class="muted">体积 / 方言</span><strong class="mono">${src.size_bytes ? fmtBytes(src.size_bytes) : src.dialect}</strong></div>
+      </div>
+      <div class="studio-schema-grid">
+        <section class="card">
+          <div class="card-head" style="margin-bottom:12px">
+            <div><h3 style="margin:0">表数据量分布</h3><p class="section-description">按行数占比排序，点击任意表切到右侧列定义</p></div>
+            <span class="engine-chip" data-engine="${esc(src.kind)}">${esc(src.engine_label)}</span>
+          </div>
+          <div class="studio-dist-list">${distHtml}</div>
+        </section>
+        <section class="card">
+          <div class="card-head" style="margin-bottom:12px">
+            <div><h3 style="margin:0">列定义 · ${esc(activeTbl?.name || "—")}</h3><p class="section-description">${esc(activeTbl?.description || "物理列类型、主键与脱敏标记")}</p></div>
+            ${activeTbl && src.category === "sql" ? `<div class="row-gap"><button type="button" class="btn sm" id="btn-schema-gen-sql">生成 SQL</button><button type="button" class="btn sm primary" id="btn-schema-browse-tbl">查看数据 →</button></div>` : ""}
+          </div>
+          ${colsHtml}
+        </section>
+      </div>
+    </div>`;
+
+  canvas.querySelectorAll("[data-schema-table]").forEach((btn) => {
+    btn.onclick = () => {
+      studioState.activeTable = btn.dataset.schemaTable;
+      renderTableAndViewTree();
+      renderSchemaView();
+    };
+  });
+  canvas.querySelector("#btn-schema-browse-tbl")?.addEventListener("click", () => {
+    if (activeTbl) {
+      studioState.workMode = "data";
+      runTableBrowse(activeTbl.name, 1);
+    }
+  });
+  canvas.querySelector("#btn-schema-gen-sql")?.addEventListener("click", () => {
+    if (!activeTbl) return;
+    const cols = activeTbl.columns?.length
+      ? activeTbl.columns.map((c) => `"${c.name.replace(/"/g, '""')}"`).join(", ")
+      : "*";
+    $("#studio-sql-input").value = `SELECT ${cols}\nFROM "${activeTbl.name.replace(/"/g, '""')}"\nLIMIT 50;`;
+    studioState.workMode = "sql";
+    syncToolbarControls();
+    runStudioSql();
+  });
+}
+
+function renderDataResult(result) {
+  const canvas = $("#studio-canvas");
+  if (!result) {
+    const src = getActiveSource();
+    if (src && ["needs_env", "offline", "binding_only", "uninitialized"].includes(src.status)) {
+      renderUnavailableState(src);
+    } else {
+      canvas.innerHTML = `<div class="empty-state"><strong>从左侧选择一张数据表</strong>或按 <code>Ctrl+K</code> 快速跳转任意数据库与数据表。</div>`;
+    }
+    return;
+  }
+
+  const rows = result.rows || [];
+  const view = result.view || {};
+  if (!rows.length) {
+    canvas.innerHTML = `<div class="empty-state"><strong>暂无匹配记录</strong>当前表为空，或无符合筛选条件的记录。</div>`;
+    return;
+  }
+
+  const cols = result.columns?.length ? result.columns : Object.keys(rows[0]);
+  const colMetaMap = new Map((result.column_meta || []).map((c) => [c.name, c]));
+  const titleField = view.title_field || cols.find((c) => /title|name|event_type|flow_id|reason|sku|model/i.test(c)) || cols[0];
+  const subField = view.subtitle_field || cols.find((c) => c !== titleField && /id|site|source|provider|category|warehouse|target/i.test(c)) || cols[1];
+  const statusField = view.status_field || cols.find((c) => /status|state|outcome/i.test(c));
+  const timeField = view.time_field || cols.find((c) => /created_at|started_at|updated_at|time|date/i.test(c));
+  const badgeField = view.badge_field || cols.find((c) => c !== statusField && /type|source|category|actor|auth_type/i.test(c));
+
+  if (studioState.workMode === "sql" || studioState.layout === "table") {
+    const useCols = cols.slice(0, 12);
+    const canSort = studioState.workMode === "data" && studioState.activeItemType === "table";
+    const rowStart = (studioState.page - 1) * studioState.limit;
+    const wrap = document.createElement("div");
+    wrap.className = "db-grid-wrap";
+
+    const headHtml = `<th class="col-idx" aria-label="行号">#</th>${useCols
+      .map((c) => {
+        const meta = colMetaMap.get(c);
+        const sorted = canSort && studioState.sortCol === c;
+        const arrow = sorted ? (studioState.sortDir === "ASC" ? " ↑" : " ↓") : "";
+        return `<th class="${canSort ? "sortable" : ""}${sorted ? " sorted" : ""}" data-sort-col="${esc(c)}" title="${canSort ? `点击按 ${esc(c)} 排序` : esc(c)}"><span>${esc(c)}</span>${meta?.pk ? `<em class="col-pk">PK</em>` : meta?.type ? `<em class="col-type">${esc(meta.type)}</em>` : ""}${arrow ? `<em class="col-sort-ico">${arrow}</em>` : ""}</th>`;
+      })
+      .join("")}`;
+
+    wrap.innerHTML = `<table class="db-data-table"><thead><tr>${headHtml}</tr></thead><tbody></tbody></table>`;
+
+    if (canSort) {
+      wrap.querySelectorAll("th[data-sort-col]").forEach((th) => {
+        th.onclick = () => {
+          const col = th.dataset.sortCol;
+          if (studioState.sortCol === col) {
+            if (studioState.sortDir === "DESC") studioState.sortDir = "ASC";
+            else { studioState.sortCol = ""; studioState.sortDir = "DESC"; }
+          } else {
+            studioState.sortCol = col;
+            studioState.sortDir = "DESC";
+          }
+          runTableBrowse(studioState.activeTable, 1);
+        };
+      });
+    }
+
+    const tbody = wrap.querySelector("tbody");
+    rows.forEach((row, idx) => {
+      const tr = document.createElement("tr");
+      tr.className = `clickable${idx === studioState.inspectedRowIndex ? " selected" : ""}`;
+      tr.dataset.rowIdx = String(idx);
+
+      const cellsHtml = useCols
+        .map((c) => {
+          const val = row[c];
+          const html = formatCellHtml(c, val, {
+            isStatus: c === statusField,
+            isTime: c === timeField,
+          });
+          return `<td data-col="${esc(c)}" title="${esc(formatShortPlain(val))}（双击复制）">${html}<button type="button" class="cell-copy-btn" data-copy-col="${esc(c)}" title="复制此格" aria-label="复制">⧉</button></td>`;
+        })
+        .join("");
+
+      tr.innerHTML = `<td class="col-idx mono">${rowStart + idx + 1}</td>${cellsHtml}`;
+      tr.onclick = (e) => {
+        const copyBtn = e.target.closest(".cell-copy-btn");
+        if (copyBtn) {
+          e.stopPropagation();
+          const colName = copyBtn.dataset.copyCol;
+          const v = row[colName];
+          const parsed = parseMaybeJson(v);
+          copyText(parsed !== null ? JSON.stringify(parsed, null, 2) : (v ?? ""), ` ${colName}`);
+          return;
+        }
+        const jsonPill = e.target.closest("[data-json-col]");
+        const focusCol = jsonPill ? jsonPill.dataset.jsonCol : undefined;
+        selectTableRow(idx, focusCol);
+      };
+      tr.ondblclick = (e) => {
+        const td = e.target.closest("td[data-col]");
+        if (!td) return;
+        const colName = td.dataset.col;
+        const v = row[colName];
+        const parsed = parseMaybeJson(v);
+        copyText(parsed !== null ? JSON.stringify(parsed, null, 2) : (v ?? ""), ` ${colName}`);
+      };
+      tbody.append(tr);
+    });
+    canvas.textContent = "";
+    canvas.append(wrap);
+    return;
+  }
+
+  if (studioState.layout === "timeline") {
+    const pad = document.createElement("div");
+    pad.className = "db-padded";
+    const list = document.createElement("div");
+    list.className = "studio-timeline";
+    rows.forEach((row, idx) => {
+      const item = document.createElement("article");
+      item.className = "studio-tl-item";
+      const statusVal = statusField ? row[statusField] : "";
+      const badgeVal = badgeField ? row[badgeField] : "";
+      item.innerHTML = `
+        <div class="studio-tl-time mono">${esc(fmtTime(timeField ? row[timeField] : "") || "—")}</div>
+        <div class="studio-tl-body">
+          <div class="row-gap" style="justify-content:space-between">
+            <strong>${esc(formatShortPlain(row[titleField] ?? "未命名记录"))}</strong>
+            <div class="row-gap">
+              ${badgeVal ? `<span class="badge gray">${esc(formatShortPlain(badgeVal))}</span>` : ""}
+              ${statusVal ? `<span class="badge ${statusTone(statusVal)}">${esc(formatShortPlain(statusVal))}</span>` : ""}
+            </div>
+          </div>
+          ${subField && row[subField] != null && row[subField] !== "" ? `<div class="muted mono" style="margin-top:4px">${esc(formatShortPlain(row[subField]))}</div>` : ""}
+          ${row.error ? `<div class="studio-err-line">${esc(row.error)}</div>` : ""}
+        </div>`;
+      item.onclick = () => selectTableRow(idx);
+      list.append(item);
+    });
+    pad.append(list);
+    canvas.textContent = "";
+    canvas.append(pad);
+    return;
+  }
+
+  // Cards layout
+  const pad = document.createElement("div");
+  pad.className = "db-padded";
+  const grid = document.createElement("div");
+  grid.className = "studio-cards";
+  rows.forEach((row, idx) => {
+    const card = document.createElement("article");
+    card.className = "studio-card";
+    const statusVal = statusField ? row[statusField] : "";
+    const badgeVal = badgeField ? row[badgeField] : "";
+    const metaEntries = cols
+      .filter((c) => c !== titleField && c !== subField && c !== statusField && c !== badgeField && c !== timeField && !/^data$/i.test(c))
+      .filter((c) => row[c] !== null && row[c] !== undefined && row[c] !== "")
+      .slice(0, 4);
+
+    card.innerHTML = `
+      <div class="row-gap" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap">
+        <strong class="studio-card-title">${esc(formatShortPlain(row[titleField] ?? "未命名记录"))}</strong>
+        ${statusVal ? `<span class="badge ${statusTone(statusVal)}">${esc(formatShortPlain(statusVal))}</span>` : badgeVal ? `<span class="badge blue">${esc(formatShortPlain(badgeVal))}</span>` : ""}
+      </div>
+      ${subField && row[subField] != null && row[subField] !== "" ? `<div class="muted mono studio-card-sub">${esc(formatShortPlain(row[subField]))}</div>` : ""}
+      ${metaEntries.length ? `<div class="studio-card-meta">${metaEntries.map((c) => `<span><em>${esc(c)}</em> ${esc(formatShortPlain(row[c]))}</span>`).join("")}</div>` : ""}
+      ${row.error ? `<div class="studio-err-line">${esc(row.error)}</div>` : ""}
+      <div class="studio-card-foot">
+        <span class="muted mono">${esc(fmtTime(timeField ? row[timeField] : "") || "—")}</span>
+        <span class="muted">详情 →</span>
+      </div>`;
+    card.onclick = () => selectTableRow(idx);
+    grid.append(card);
+  });
+  pad.append(grid);
+  canvas.textContent = "";
+  canvas.append(pad);
+}
+
+/* ==================== RECORD INSPECTOR (KEYBOARD STEPPING + JSON HIGHLIGHT) ==================== */
+
+function selectTableRow(idx, focusCol) {
+  const rows = studioState.lastResult?.rows || [];
+  if (idx < 0 || idx >= rows.length) return;
+  studioState.inspectedRowIndex = idx;
+  const tbody = document.querySelector(".db-data-table tbody");
+  if (tbody) {
+    tbody.querySelectorAll("tr.selected").forEach((r) => r.classList.remove("selected"));
+    const targetTr = tbody.querySelector(`tr[data-row-idx="${idx}"]`);
+    if (targetTr) {
+      targetTr.classList.add("selected");
+      targetTr.scrollIntoView({ block: "nearest" });
+    }
+  }
+  openInspector(rows[idx], focusCol);
+}
+
+function openInspector(row, focusCol) {
+  studioState.inspectedRow = row;
+  const rows = studioState.lastResult?.rows || [];
+  const idx = studioState.inspectedRowIndex;
+  const drawer = $("#studio-inspector");
+  const titleEl = $("#studio-inspector-title");
+  const posEl = $("#studio-inspector-pos");
+  const fieldsBox = $("#studio-inspector-fields");
+  const jsonPre = $("#studio-inspector-json");
+
+  const guessTitle = row.title || row.name || row.id || "记录详情";
+  titleEl.textContent = String(guessTitle).slice(0, 48);
+  if (posEl) {
+    posEl.textContent = idx >= 0 ? `第 ${idx + 1} / ${rows.length} 条 · ↑/↓ 切换 · Esc 关闭` : "敏感字段已脱敏";
+  }
+  const prevBtn = $("#btn-studio-row-prev");
+  const nextBtn = $("#btn-studio-row-next");
+  if (prevBtn) prevBtn.disabled = idx <= 0;
+  if (nextBtn) nextBtn.disabled = idx < 0 || idx >= rows.length - 1;
+
+  const pretty = {};
+  for (const [k, v] of Object.entries(row)) {
+    const parsed = parseMaybeJson(v);
+    pretty[k] = parsed !== null ? parsed : v;
+  }
+  jsonPre.innerHTML = highlightJsonHtml(pretty);
+
+  fieldsBox.textContent = "";
+  let focusEl = null;
+  for (const [k, v] of Object.entries(pretty)) {
+    const item = document.createElement("div");
+    item.className = `studio-field-item${focusCol === k ? " focused" : ""}`;
+    const isObj = v !== null && typeof v === "object";
+    const bodyHtml = isObj
+      ? `<pre class="studio-field-json">${highlightJsonHtml(v)}</pre>`
+      : `<div class="studio-field-val">${formatCellHtml(k, v, {
+          isStatus: /status|state|outcome/i.test(k),
+          isTime: /_at$|time|date/i.test(k),
+          clickableLink: true,
+        })}</div>`;
+    item.innerHTML = `
+      <div class="studio-field-head">
+        <span class="studio-field-key mono">${esc(k)}</span>
+        <button type="button" class="field-copy-btn" title="复制字段值" aria-label="复制字段">⧉</button>
+      </div>
+      ${bodyHtml}`;
+    item.querySelector(".field-copy-btn").onclick = () => {
+      copyText(isObj ? JSON.stringify(v, null, 2) : (v ?? ""), ` ${k}`);
+    };
+    fieldsBox.append(item);
+    if (focusCol === k) focusEl = item;
+  }
+
+  if (focusCol) studioState.inspectorMode = "fields";
+  applyInspectorMode();
+  drawer.hidden = false;
+  if (focusEl) focusEl.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+function applyInspectorMode() {
+  const isJson = studioState.inspectorMode === "json";
+  $("#studio-inspector-fields").hidden = isJson;
+  $("#studio-inspector-json").hidden = !isJson;
+  document.querySelectorAll("[data-inspector-mode]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.inspectorMode === studioState.inspectorMode);
+  });
+}
+
+/* ==================== MULTI-DB COMPARISON (DELTA + DIFF FILTER) ==================== */
+
+function renderComparisonContent() {
+  const res = studioState.lastCompareData;
+  const canvas = $("#studio-canvas");
+  if (!res) return;
+
+  const sources = res.sources || [];
+  const allTables = res.tables || [];
+  const tables = studioState.compareOnlyDiff ? allTables.filter((t) => t.consistent === false) : allTables;
+  const diffCount = allTables.filter((t) => t.consistent === false).length;
+  $("#studio-meta").textContent = `${sources.length} 个 SQL 源 · ${allTables.length} 张表 · ${diffCount ? `${diffCount} 张有差异` : "在线库完全一致"}`;
+
+  const baseSrc = sources.find((s) => s.total_rows !== null) || sources[0];
+
+  const summaryHtml = `<div class="studio-compare-summary">${sources
+    .map((s) => {
+      const st = shortSourceStatus(s);
+      return `<button type="button" class="studio-compare-pill" data-engine="${esc(s.kind)}" data-jump-src="${esc(s.id)}">
+        <div class="row-gap" style="justify-content:space-between;flex-wrap:nowrap">
+          <span class="engine-chip" data-engine="${esc(s.kind)}">${esc(shortEngineTag(s.kind))}</span>
+          <span class="badge ${st.cls}">${esc(st.text)}</span>
+        </div>
+        <strong class="cmp-pill-name">${esc(shortSourceName(s))}</strong>
+        <span class="muted mono">${s.table_count} 表${s.latency_ms != null ? ` · ${s.latency_ms}ms` : ""}</span>
+      </button>`;
+    })
+    .join("")}</div>`;
+
+  const rowsHtml = tables
+    .map((t) => {
+      const vals = sources.map((s) => t.counts[s.id]);
+      const maxVal = Math.max(1, ...vals.filter((v) => typeof v === "number"));
+      const baseVal = baseSrc ? t.counts[baseSrc.id] : null;
+      const cells = sources
+        .map((s) => {
+          const v = t.counts[s.id];
+          if (v === null || v === undefined) return `<td class="muted">—</td>`;
+          const pct = v > 0 ? Math.max(6, Math.round((v / maxVal) * 100)) : 0;
+          const delta = baseSrc && s.id !== baseSrc.id && typeof baseVal === "number" ? v - baseVal : 0;
+          const deltaBadge =
+            delta > 0
+              ? `<span class="cmp-delta pos">+${delta}</span>`
+              : delta < 0
+              ? `<span class="cmp-delta neg">${delta}</span>`
+              : "";
+          return `<td class="clickable" data-jump-src="${esc(s.id)}" data-jump-tbl="${esc(t.name)}" title="点击进入 ${esc(s.label)} 查看 ${esc(t.name)}">
+            <div class="studio-cmp-cell">
+              <span class="mono">${fmtNum(v)}</span>
+              ${deltaBadge}
+              <span class="studio-mini-track"><span class="studio-mini-fill" data-engine="${esc(s.kind)}" style="width:${pct}%"></span></span>
+            </div>
+          </td>`;
+        })
+        .join("");
+      const badge =
+        t.consistent === true
+          ? `<span class="badge ok">一致</span>`
+          : t.consistent === false
+          ? `<span class="badge warn">有差异</span>`
+          : `<span class="badge gray">单源</span>`;
+      return `<tr>
+        <td><strong class="mono">${esc(t.name)}</strong>${t.label && t.label !== t.name ? `<span class="muted" style="margin-left:6px;font-size:11px">${esc(t.label)}</span>` : ""}</td>
+        ${cells}
+        <td>${badge}</td>
+      </tr>`;
+    })
+    .join("");
+
+  canvas.innerHTML = `
+    <div class="db-padded">
+      <div class="row-gap" style="justify-content:space-between;margin-bottom:12px">
+        <div class="db-seg">
+          <button type="button" class="db-seg-btn${!studioState.compareOnlyDiff ? " active" : ""}" data-cmp-filter="all">全部表 (${allTables.length})</button>
+          <button type="button" class="db-seg-btn${studioState.compareOnlyDiff ? " active" : ""}" data-cmp-filter="diff">仅看有差异 (${diffCount})</button>
+        </div>
+        <span class="muted" style="font-size:11.5px">点击任意引擎卡片或单元格直接进入对应数据表</span>
+      </div>
+      ${summaryHtml}
+      <div class="card studio-table-card" style="margin-top:14px">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>数据表</th>${sources.map((s) => `<th title="${esc(s.label)}"><span class="db-eng-dot" data-engine="${esc(s.kind)}" style="display:inline-block;margin-right:5px;vertical-align:middle"></span>${esc(shortSourceName(s))}</th>`).join("")}<th>状态</th></tr></thead>
+            <tbody>${rowsHtml || `<tr><td colspan="${sources.length + 2}" class="muted" style="text-align:center;padding:24px">${studioState.compareOnlyDiff ? "所有在线数据库表行数完全一致！" : "暂无数据表"}</td></tr>`}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>`;
+
+  canvas.querySelectorAll("[data-cmp-filter]").forEach((btn) => {
+    btn.onclick = () => {
+      studioState.compareOnlyDiff = btn.dataset.cmpFilter === "diff";
+      renderComparisonContent();
+    };
+  });
+  canvas.querySelectorAll("[data-jump-src]").forEach((el) => {
+    el.onclick = () => {
+      const sid = el.dataset.jumpSrc;
+      const tbl = el.dataset.jumpTbl;
+      studioState.workMode = "data";
+      selectSource(sid, tbl ? { table: tbl } : {});
+    };
+  });
+}
+
+async function openComparisonView() {
+  if (!state.activeProject) return;
+  const rev = ++studioState.revision;
+  studioState.workMode = "compare";
+  studioState.inspectedRowIndex = -1;
+  $("#studio-inspector").hidden = true;
+  touchTab({ key: "compare", engine: "postgres", title: "多库行数对比", subtitle: "", workMode: "compare" });
+  renderSourceList();
+  renderTableAndViewTree();
+  syncToolbarControls();
+  updatePager();
+
+  $("#studio-active-name").textContent = "多数据库表行数一致性对比";
+  $("#studio-meta").textContent = "正在并发探查全部 SQL 引擎…";
+  renderTableSkeleton();
+
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/compare`);
+    if (rev !== studioState.revision) return;
+    studioState.lastCompareData = res;
+    renderComparisonContent();
+  } catch (err) {
+    if (rev !== studioState.revision) return;
+    $("#studio-meta").textContent = `对比失败`;
+    $("#studio-canvas").innerHTML = `<div class="empty-state"><strong>对比失败</strong>${esc(err.message)}</div>`;
+  }
+}
+
+/* ==================== QUERIES & SOURCE SELECTION ==================== */
+
+function renderQueryErrorCard(title, errMsg, onRetry) {
+  const canvas = $("#studio-canvas");
+  const isNetworkDown = /failed to fetch|networkerror|load failed|abort/i.test(String(errMsg || ""));
+  const friendlyMsg = isNetworkDown
+    ? "无法连接到本地 Cockpit 服务（服务可能已停止或正在重启）。请确认终端中的 pnpm nicepro cockpit 正在运行后点击重试。"
+    : String(errMsg || "未知错误");
+  const src = getActiveSource();
+  const readyAlternative = studioState.sources.find(
+    (s) => s.id !== studioState.activeSourceId && (s.status === "online" || s.status === "ready")
+  );
+  canvas.innerHTML = `
+    <div class="db-state-center">
+      <div class="db-state-card" data-engine="${esc(src?.kind || "sqlite")}">
+        <div class="row-gap" style="justify-content:space-between">
+          <span class="engine-chip" data-engine="${esc(src?.kind || "sqlite")}">${esc(src?.engine_label || "数据源")}</span>
+          <span class="badge err">${isNetworkDown ? "连接中断" : "读取异常"}</span>
+        </div>
+        <h2>${esc(title)}</h2>
+        <p class="muted" style="line-height:1.7">${esc(friendlyMsg)}</p>
+        <div class="row-gap" style="margin-top:4px">
+          <button type="button" class="btn sm primary" id="btn-err-retry">重试查询</button>
+          <button type="button" class="btn sm" id="btn-err-inspect">重新探查连接</button>
+          ${readyAlternative ? `<button type="button" class="btn sm" id="btn-err-switch-alt">切到可用库：${esc(shortSourceName(readyAlternative))}</button>` : ""}
+        </div>
+      </div>
+    </div>`;
+  canvas.querySelector("#btn-err-retry")?.addEventListener("click", () => onRetry());
+  canvas.querySelector("#btn-err-inspect")?.addEventListener("click", () => {
+    if (src) selectSource(src.id);
+  });
+  canvas.querySelector("#btn-err-switch-alt")?.addEventListener("click", () => {
+    if (readyAlternative) selectSource(readyAlternative.id);
+  });
+}
+
+export async function runTableBrowse(tableName, page = 1) {
+  if (!state.activeProject || !studioState.activeSourceId) return;
+  const src = getActiveSource();
+  if (src && ["needs_env", "binding_only", "uninitialized"].includes(src.status)) {
+    studioState.workMode = "data";
+    studioState.activeItemType = "table";
+    studioState.activeTable = tableName;
+    renderTableAndViewTree();
+    syncToolbarControls();
+    $("#studio-active-name").textContent = tableName;
+    $("#studio-meta").textContent = src.status_text;
+    renderUnavailableState(src);
+    return;
+  }
+  const rev = ++studioState.revision;
+  studioState.workMode = "data";
+  studioState.activeItemType = "table";
+  studioState.activeTable = tableName;
+  studioState.activeViewId = "";
+  studioState.page = page;
+  studioState.inspectedRowIndex = -1;
+  $("#studio-inspector").hidden = true;
+
+  if (src) {
+    touchTab({
+      key: `tbl:${src.id}:${tableName}`,
+      engine: src.kind,
+      title: tableName,
+      subtitle: shortSourceName(src),
+      sourceId: src.id,
+      itemType: "table",
+      table: tableName,
+      workMode: "data",
+    });
+  }
+
+  renderSourceList();
+  renderTableAndViewTree();
+  syncToolbarControls();
+
+  const tblMeta = src?.tables?.find((t) => t.name === tableName);
+  $("#studio-active-name").textContent = tableName;
+  $("#studio-meta").textContent = `${tblMeta?.label && tblMeta.label !== tableName ? `${tblMeta.label} · ` : ""}加载中…`;
+  renderTableSkeleton();
+
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/query`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: studioState.activeSourceId,
+        table: tableName,
+        page,
+        limit: studioState.limit,
+        search: $("#studio-search").value.trim(),
+        sort: studioState.sortCol || undefined,
+        dir: studioState.sortCol ? studioState.sortDir : undefined,
+      }),
+    });
+    if (rev !== studioState.revision) return;
+    studioState.lastResult = res;
+    studioState.total = res.total || 0;
+    updatePager();
+    renderDataResult(res);
+    const labelPart = tblMeta?.label && tblMeta.label !== tableName ? `${tblMeta.label} · ` : "";
+    const sortPart = studioState.sortCol ? ` · 按 ${studioState.sortCol} ${studioState.sortDir === "ASC" ? "↑" : "↓"}` : "";
+    $("#studio-meta").textContent = `${labelPart}${fmtNum(res.total)} 行 · ${res.duration_ms} ms${sortPart}`;
+  } catch (err) {
+    if (rev !== studioState.revision) return;
+    studioState.lastResult = null;
+    studioState.total = 0;
+    updatePager();
+    $("#studio-meta").textContent = `暂不可读取`;
+    renderQueryErrorCard(`表 ${tableName} 暂不可读取`, err.message, () => runTableBrowse(tableName, page));
+  }
+}
+
+export async function runStudioView(viewId) {
+  if (!state.activeProject) return;
+  const rev = ++studioState.revision;
+  studioState.workMode = "data";
+  studioState.activeItemType = "view";
+  studioState.activeViewId = viewId;
+  studioState.activeTable = "";
+  studioState.total = 0;
+  studioState.inspectedRowIndex = -1;
+  $("#studio-inspector").hidden = true;
+  updatePager();
+
+  const src = getActiveSource();
+  const viewCfg = src?.views?.find((v) => v.id === viewId) || studioState.overview?.views?.find((v) => v.id === viewId);
+  if (viewCfg?.layout && !studioState.userLockedLayout) {
+    studioState.layout = viewCfg.layout;
+  }
+  if (src) {
+    touchTab({
+      key: `view:${src.id}:${viewId}`,
+      engine: src.kind,
+      title: viewCfg?.title || viewId,
+      subtitle: shortSourceName(src),
+      sourceId: src.id,
+      itemType: "view",
+      viewId,
+      workMode: "data",
+    });
+  }
+  renderSourceList();
+  renderTableAndViewTree();
+  syncToolbarControls();
+
+  $("#studio-active-name").textContent = viewCfg?.title || viewId;
+  $("#studio-meta").textContent = "加载中…";
+  renderTableSkeleton();
+
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/query`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: studioState.activeSourceId || viewCfg?.source_id,
+        view_id: viewId,
+        search: $("#studio-search").value.trim(),
+      }),
+    });
+    if (rev !== studioState.revision) return;
+    studioState.lastResult = res;
+    renderDataResult(res);
+    $("#studio-meta").textContent = `${fmtNum(res.total_returned)} 条 · ${res.duration_ms} ms`;
+  } catch (err) {
+    if (rev !== studioState.revision) return;
+    studioState.lastResult = null;
+    $("#studio-meta").textContent = "加载失败";
+    renderQueryErrorCard(`视图加载失败`, err.message, () => runStudioView(viewId));
+  }
+}
+
+async function runStudioSql() {
+  if (!state.activeProject || !studioState.activeSourceId) return;
+  const sql = $("#studio-sql-input").value.trim();
+  const errBox = $("#studio-sql-error");
+  if (!sql) return toast("请输入只读 SELECT / WITH 语句");
+  const rev = ++studioState.revision;
+  studioState.workMode = "sql";
+  studioState.activeItemType = "sql";
+  studioState.total = 0;
+  studioState.inspectedRowIndex = -1;
+  if (errBox) errBox.hidden = true;
+  updatePager();
+  syncToolbarControls();
+  $("#studio-active-name").textContent = "只读 SQL 查询";
+  $("#studio-meta").textContent = "执行中…";
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/studio/query`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: studioState.activeSourceId,
+        sql,
+        search: $("#studio-search").value.trim(),
+      }),
+    });
+    if (rev !== studioState.revision) return;
+    recordLocalSqlHistory(sql);
+    studioState.lastResult = res;
+    renderDataResult(res);
+    $("#studio-meta").textContent = `返回 ${fmtNum(res.total_returned)} 行 · ${res.duration_ms} ms`;
+  } catch (err) {
+    if (rev !== studioState.revision) return;
+    $("#studio-meta").textContent = "执行失败";
+    if (errBox) {
+      errBox.textContent = err.message;
+      errBox.hidden = false;
+    }
+  }
+}
+
+async function inspectCurrentSource(notify = false) {
+  const src = getActiveSource();
+  const projId = state.activeProject?.id;
+  if (!projId || !src) return null;
+  const targetSourceId = src.id;
+  const btn = $("#btn-studio-inspect-source");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api(
+      `/api/projects/${encodeURIComponent(projId)}/studio/source/${encodeURIComponent(targetSourceId)}/inspect`
+    );
+    if (state.activeProject?.id !== projId) return null;
+    const idx = studioState.sources.findIndex((s) => s.id === targetSourceId);
+    if (idx >= 0 && res.source) {
+      studioState.sources[idx] = { ...studioState.sources[idx], ...res.source };
+    }
+    if (studioState.activeSourceId === targetSourceId) {
+      renderSourceList();
+      renderTableAndViewTree();
+      syncToolbarControls();
+    }
+    if (notify) toast(`${src.engine_label} 探查完成`);
+    return studioState.sources[idx] || res.source;
+  } catch (err) {
+    if (notify) toast(`探查失败：${err.message}`);
+    return null;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+export async function selectSource(sourceId, opts = {}) {
+  const src = studioState.sources.find((s) => s.id === sourceId);
+  if (!src) return;
+  studioState.activeSourceId = sourceId;
+  studioState.workMode = "data";
+  studioState.activeViewId = "";
+  studioState.activeTable = "";
+  studioState.sortCol = "";
+  studioState.sortDir = "DESC";
+  studioState.lastResult = null;
+  studioState.inspectedRowIndex = -1;
+  studioState.userLockedLayout = false;
+  studioState.layout = "table";
+  $("#studio-inspector").hidden = true;
+  $("#studio-search").value = "";
+
+  renderSourceList();
+  renderTableAndViewTree();
+  syncToolbarControls();
+
+  const live = (await inspectCurrentSource(false)) || src;
+  if (studioState.activeSourceId !== sourceId) return;
+
+  if (opts.table && live.category === "sql") {
+    await runTableBrowse(opts.table, 1);
+    return;
+  }
+  if (opts.viewId) {
+    await runStudioView(opts.viewId);
+    return;
+  }
+
+  if (["needs_env", "uninitialized", "binding_only", "offline"].includes(live.status)) {
+    $("#studio-active-name").textContent = live.label;
+    $("#studio-meta").textContent = live.status_text;
+    updatePager();
+    renderUnavailableState(live);
+    return;
+  }
+
+  if (live.category === "sql" && live.tables?.length) {
+    const preferred = [...live.tables].sort((a, b) => (b.row_count || 0) - (a.row_count || 0))[0] || live.tables[0];
+    await runTableBrowse(preferred.name, 1);
+  } else if (live.views?.length) {
+    await runStudioView(live.views[0].id);
+  } else {
+    $("#studio-active-name").textContent = live.label;
+    $("#studio-meta").textContent = "暂无可浏览的数据表或视图";
+    renderSchemaView();
+  }
+}
+
+/* ==================== OVERVIEW BOOTSTRAP ==================== */
+
+async function refreshNiceProStatus(projectId) {
+  const badge = $("#studio-np-status");
+  if (!badge) return;
+  try {
+    const st = await api(`/api/projects/${encodeURIComponent(projectId)}/nicepro/status`);
+    if (!st.bound || !st.base_url) {
+      badge.hidden = true;
+      return;
+    }
+    badge.hidden = false;
+    const eng = (st.active_engine || "sqlite").toUpperCase();
+    if (st.online && st.ready) {
+      badge.className = "badge ok";
+      badge.textContent = `服务在线 · ${eng}`;
+    } else if (st.online) {
+      badge.className = "badge warn";
+      badge.textContent = `未就绪 · ${eng}`;
+    } else {
+      badge.hidden = true;
+    }
+  } catch {
+    badge.hidden = true;
+  }
+}
+
+export async function loadStudioOverview(opts = {}) {
+  const p = state.activeProject;
+  $("#studio-patrol-banner").hidden = true;
+  $("#studio-inspector").hidden = true;
+  const npLink = $("#studio-nicepro-link");
+  const npBadge = $("#studio-np-status");
+
+  if (!p) {
+    studioState.sources = [];
+    studioState.activeSourceId = "";
+    studioState.tabs = [];
+    renderTabsBar();
+    renderSourceList();
+    renderTableAndViewTree();
+    syncToolbarControls();
+    if (npLink) npLink.hidden = true;
+    if (npBadge) npBadge.hidden = true;
+    $("#studio-active-name").textContent = "欢迎使用 nicePro Studio";
+    $("#studio-meta").textContent = "";
+    $("#studio-canvas").innerHTML = `
+      <div class="db-state-center">
+        <div class="db-state-card" data-engine="sqlite">
+          <h2>统一管理你的多引擎数据库</h2>
+          <p class="muted">支持本机 SQLite、PostgreSQL、远程 libSQL (sqld/Turso)、Cloudflare D1 与 nicePro 实时 API，在同一工作台浏览数据、表结构与跨库行数对比。</p>
+          <div class="row-gap">
+            <button type="button" class="btn primary" id="btn-empty-scan-np">一键扫描 nicePro 工作区</button>
+            <button type="button" class="btn" id="btn-empty-start-tour">查看 6 步使用向导</button>
+          </div>
+        </div>
+      </div>`;
+    $("#studio-canvas").querySelector("#btn-empty-scan-np")?.addEventListener("click", connectNicePro);
+    $("#studio-canvas").querySelector("#btn-empty-start-tour")?.addEventListener("click", () => startTour(0));
+    return;
+  }
+
+  // 切换项目时重置标签页与当前源
+  const projId = p.id;
+  if (studioState.projectId && studioState.projectId !== projId) {
+    studioState.tabs = [];
+    studioState.activeTabKey = "";
+    studioState.activeSourceId = "";
+    studioState.lastResult = null;
+    renderTabsBar();
+  }
+
+  try {
+    const ov = await api(`/api/projects/${encodeURIComponent(projId)}/studio/overview`);
+    if (state.activeProject?.id !== projId) return;
+    studioState.projectId = projId;
+    studioState.overview = ov;
+    studioState.sources = ov.data_sources || [];
+
+    if (ov.nicepro?.console_url) {
+      npLink.href = ov.nicepro.console_url;
+      npLink.hidden = false;
+    } else {
+      npLink.hidden = true;
+    }
+    refreshNiceProStatus(p.id);
+    renderSourceList();
+
+    const targetSourceId =
+      (opts.sourceId && studioState.sources.some((s) => s.id === opts.sourceId) && opts.sourceId) ||
+      (studioState.activeSourceId && studioState.sources.some((s) => s.id === studioState.activeSourceId) && studioState.activeSourceId) ||
+      ov.active_source_id ||
+      studioState.sources[0]?.id ||
+      "";
+
+    if (targetSourceId) {
+      await selectSource(targetSourceId, opts);
+    } else {
+      studioState.activeSourceId = "";
+      renderTableAndViewTree();
+      syncToolbarControls();
+      $("#studio-active-name").textContent = p.name;
+      $("#studio-meta").textContent = "尚未绑定数据源";
+      $("#studio-canvas").innerHTML = `
+        <div class="db-state-center">
+          <div class="db-state-card" data-engine="sqlite">
+            <h2>当前项目尚未挂载数据库</h2>
+            <p class="muted">点击下方按钮立即挂载本地 SQLite、PostgreSQL（env: 引用）、远程 libSQL 或 Cloudflare D1 REST 数据库。</p>
+            <div class="row-gap"><button type="button" class="btn primary" id="btn-empty-add-db">+ 挂载数据库</button></div>
+          </div>
+        </div>`;
+      $("#studio-canvas").querySelector("#btn-empty-add-db")?.addEventListener("click", () => $("#btn-studio-add-source")?.click());
+    }
+  } catch (err) {
+    $("#studio-meta").textContent = `初始化失败：${err.message}`;
+  }
+}
+
+/* ==================== CTRL+K COMMAND PALETTE ==================== */
+
+const cmdkState = { items: [], activeIndex: 0 };
+
+function buildCmdKItems(query) {
+  const q = query.trim().toLowerCase();
+  const items = [];
+  const src = getActiveSource();
+
+  // 1. 当前库数据表（仅 SQL 源支持按表浏览）与快捷视图
+  if (src?.category === "sql" && src?.tables?.length) {
+    for (const t of src.tables) {
+      items.push({
+        group: `当前库数据表 (${shortSourceName(src)})`,
+        title: t.name,
+        sub: t.label && t.label !== t.name ? t.label : `${t.row_count ?? "—"} 行`,
+        badge: shortEngineTag(src.kind),
+        engine: src.kind,
+        run: () => {
+          studioState.sortCol = "";
+          runTableBrowse(t.name, 1);
+        },
+      });
+    }
+  }
+  if (src?.views?.length) {
+    for (const v of src.views) {
+      items.push({
+        group: `快捷视图 (${shortSourceName(src)})`,
+        title: v.title,
+        sub: v.description || v.endpoint || v.id,
+        badge: shortEngineTag(src.kind),
+        engine: src.kind,
+        run: () => runStudioView(v.id),
+      });
+    }
+  }
+
+  // 2. 当前项目数据库引擎
+  for (const s of studioState.sources) {
+    items.push({
+      group: "切换数据库引擎",
+      title: shortSourceName(s),
+      sub: `${s.engine_label} · ${s.target_summary}`,
+      badge: shortSourceStatus(s).text,
+      engine: s.kind,
+      run: () => selectSource(s.id),
+    });
+  }
+
+  // 3. 切换项目
+  for (const p of state.projects) {
+    items.push({
+      group: "切换项目",
+      title: p.name,
+      sub: p.description || p.id,
+      badge: state.activeProject?.id === p.id ? "当前" : "项目",
+      run: () => activateProject(p, true),
+    });
+  }
+
+  // 4. 快捷操作
+  const sqlCount = studioState.sources.filter((s) => s.category === "sql").length;
+  if (sqlCount >= 2) {
+    items.push({
+      group: "快捷操作",
+      title: "对比多库表行数",
+      sub: `横向核对 ${sqlCount} 个 SQL 引擎一致性`,
+      badge: "Compare",
+      run: () => openComparisonView(),
+    });
+  }
+  if (src?.category === "sql") {
+    items.push({
+      group: "快捷操作",
+      title: "打开只读 SQL 查询",
+      sub: `在 ${src.label} 中执行 SELECT / WITH`,
+      badge: "SQL",
+      run: () => {
+        studioState.workMode = "sql";
+        syncToolbarControls();
+        $("#studio-sql-input")?.focus();
+      },
+    });
+    items.push({
+      group: "快捷操作",
+      title: "查看表分布与列结构",
+      sub: `检视 ${src.label} 的表占比与列定义`,
+      badge: "Schema",
+      run: () => {
+        studioState.workMode = "schema";
+        syncToolbarControls();
+        renderSchemaView();
+      },
+    });
+  }
+  items.push(
+    { group: "快捷操作", title: "打开分步使用向导（6 步）", sub: "手把手演示选项目、切库、看表、SQL 与对比", badge: "Guide", run: () => startTour(0) },
+    { group: "快捷操作", title: "挂载新数据库 (SQLite / PG / libSQL / D1)", sub: "通过 SecretRef 安全挂载", badge: "+", run: () => $("#btn-studio-add-source")?.click() },
+    { group: "快捷操作", title: "导出当前结果为 CSV", sub: "UTF-8 带 BOM，Excel 直接打开", badge: "CSV", run: () => exportCurrentRows("csv") },
+    { group: "快捷操作", title: "扫描 nicePro 工作区", sub: "自动发现 applications/* 与 deploy/*", badge: "Scan", run: () => connectNicePro() },
+    { group: "主题切换", title: "切换至「暗夜」主题", sub: "Obsidian Dark (Alt+1)", badge: "V1", run: () => document.querySelector('[data-theme-set="v1"]')?.click() },
+    { group: "主题切换", title: "切换至「明快」主题", sub: "Daylight Studio (Alt+2)", badge: "V2", run: () => document.querySelector('[data-theme-set="v2"]')?.click() },
+    { group: "主题切换", title: "切换至「遥测」主题", sub: "Tactical HUD (Alt+3)", badge: "V3", run: () => document.querySelector('[data-theme-set="v3"]')?.click() }
+  );
+
+  if (!q) return items.slice(0, 14);
+  return items.filter(
+    (it) =>
+      it.title.toLowerCase().includes(q) ||
+      it.sub.toLowerCase().includes(q) ||
+      it.group.toLowerCase().includes(q) ||
+      it.badge.toLowerCase().includes(q)
+  );
+}
+
+function renderCmdK() {
+  const listEl = $("#cmdk-list");
+  if (!listEl) return;
+  const items = cmdkState.items;
+  if (!items.length) {
+    listEl.innerHTML = `<div class="cmdk-empty">无匹配结果</div>`;
+    return;
+  }
+  if (cmdkState.activeIndex >= items.length) cmdkState.activeIndex = 0;
+  listEl.textContent = "";
+  let lastGroup = "";
+  items.forEach((it, idx) => {
+    if (it.group !== lastGroup) {
+      lastGroup = it.group;
+      const g = document.createElement("div");
+      g.className = "cmdk-group";
+      g.textContent = it.group;
+      listEl.append(g);
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `cmdk-item${idx === cmdkState.activeIndex ? " active" : ""}`;
+    btn.innerHTML = `
+      <span class="cmdk-item-left">
+        ${it.engine ? `<span class="db-eng-dot" data-engine="${esc(it.engine)}"></span>` : ""}
+        <strong>${esc(it.title)}</strong>
+        <span class="muted">${esc(it.sub)}</span>
+      </span>
+      <span class="cmdk-badge">${esc(it.badge)}</span>`;
+    btn.onmouseenter = () => {
+      cmdkState.activeIndex = idx;
+      listEl.querySelectorAll(".cmdk-item").forEach((el, i) => el.classList.toggle("active", i === idx));
+    };
+    btn.onclick = () => {
+      closeCmdK();
+      it.run();
+    };
+    listEl.append(btn);
+  });
+}
+
+function openCmdK() {
+  const overlay = $("#cmdk-overlay");
+  const input = $("#cmdk-input");
+  if (!overlay || !input) return;
+  overlay.hidden = false;
+  input.value = "";
+  cmdkState.activeIndex = 0;
+  cmdkState.items = buildCmdKItems("");
+  renderCmdK();
+  requestAnimationFrame(() => input.focus());
+}
+
+function closeCmdK() {
+  const overlay = $("#cmdk-overlay");
+  if (overlay) overlay.hidden = true;
+}
+
+/* ==================== SIDEBAR RESIZE HANDLE ==================== */
+
+function initSidebarResize() {
+  const handle = $("#db-resize-handle");
+  const workbench = document.querySelector(".db-workbench");
+  if (!handle || !workbench) return;
+
+  try {
+    const saved = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    if (saved >= 200 && saved <= 420) {
+      workbench.style.setProperty("--db-sidebar-w", `${saved}px`);
+    }
+  } catch {}
+
+  let dragging = false;
+  handle.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    dragging = true;
+    handle.classList.add("dragging");
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    const w = Math.max(200, Math.min(420, Math.round(e.clientX)));
+    workbench.style.setProperty("--db-sidebar-w", `${w}px`);
+  });
+  window.addEventListener("mouseup", () => {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove("dragging");
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+    const val = parseInt(getComputedStyle(workbench).getPropertyValue("--db-sidebar-w"), 10);
+    if (val) {
+      try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(val)); } catch {}
+    }
+  });
+  handle.addEventListener("dblclick", () => {
+    workbench.style.setProperty("--db-sidebar-w", "260px");
+    try { localStorage.setItem(SIDEBAR_WIDTH_KEY, "260"); } catch {}
+  });
+}
+
+/* ==================== EXPORT & MANUAL SOURCE ==================== */
+
+function downloadBlob(filename, content, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportCurrentRows(format) {
+  const rows = studioState.lastResult?.rows || [];
+  if (!rows.length) return toast("当前没有可导出的记录");
+  const baseName = (studioState.activeTable || studioState.activeViewId || "export").replace(/[^a-zA-Z0-9_-]/g, "_");
+  if (format === "json") {
+    downloadBlob(`${baseName}.json`, JSON.stringify(rows, null, 2), "application/json;charset=utf-8");
+    return;
+  }
+  const cols = Object.keys(rows[0]);
+  const escCsv = (v) => {
+    const s = typeof v === "object" && v !== null ? JSON.stringify(v) : String(v ?? "");
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const csv = [cols.map(escCsv).join(","), ...rows.map((r) => cols.map((c) => escCsv(r[c])).join(","))].join("\r\n");
+  downloadBlob(`${baseName}.csv`, `\uFEFF${csv}`, "text/csv;charset=utf-8");
+}
+
+function applyAddSourcePreset(preset) {
+  studioState.addPreset = preset;
+  document.querySelectorAll("[data-src-preset]").forEach((btn) => {
+    btn.classList.toggle("primary", btn.dataset.srcPreset === preset);
+  });
+  document.querySelectorAll("[data-src-field]").forEach((el) => {
+    el.hidden = el.dataset.srcField !== preset;
+  });
+}
+
+async function saveManualSource() {
+  if (!state.activeProject) return toast("请先选择一个项目");
+  const provider = studioState.addPreset;
+  const label = $("#src-label").value.trim();
+  const payload = { provider, label, connection: {}, secret_refs: {} };
+
+  if (provider === "sqlite") {
+    payload.connection.filePath = $("#src-sqlite-path").value.trim();
+  } else if (provider === "postgres") {
+    payload.connection.sslMode = $("#src-pg-ssl").value;
+    payload.secret_refs.connectionString = $("#src-pg-dsn-ref").value.trim();
+  } else if (provider === "libsql") {
+    payload.connection.url = $("#src-libsql-url").value.trim();
+    const tokRef = $("#src-libsql-token-ref").value.trim();
+    if (tokRef) payload.secret_refs.authToken = tokRef;
+  } else if (provider === "d1") {
+    payload.transport = "d1-rest";
+    payload.connection.accountId = $("#src-d1-account").value.trim();
+    payload.connection.databaseId = $("#src-d1-dbid").value.trim();
+    payload.secret_refs.apiToken = $("#src-d1-token-ref").value.trim();
+  }
+
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/sources`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    $("#studio-add-source-card").hidden = true;
+    $("#src-label").value = "";
+    toast(`已挂载「${res.source.label}」`);
+    await loadStudioOverview({ sourceId: `manual:${res.source.id}` });
+  } catch (err) {
+    toast(`挂载失败：${err.message}`);
+  }
+}
+
+function closeTopMenus() {
+  document.querySelectorAll("details.more-menu[open]").forEach((d) => { d.open = false; });
+}
+
+/* ==================== EVENT BINDINGS ==================== */
+
+async function connectNicePro() {
+  closeTopMenus();
+  toast("正在扫描 nicePro 工作区…");
+  try {
+    const res = await api("/api/projects/connect-nicepro", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    await loadProjects();
+    const target = res.projects?.find((x) => x.local_sqlite_path || x.d1_id) || res.projects?.[0];
+    if (target) activateProject(target, false);
+    switchTab("studio");
+    await loadStudioOverview();
+    toast(`已接入 ${res.count} 个 nicePro 应用包`);
+  } catch (err) {
+    toast(`接入失败：${err.message}`);
+  }
+}
+
+$("#btn-connect-nicepro")?.addEventListener("click", connectNicePro);
+$("#btn-studio-connect-np")?.addEventListener("click", connectNicePro);
+$("#btn-studio-inspect-source")?.addEventListener("click", () => inspectCurrentSource(true));
+$("#btn-studio-compare")?.addEventListener("click", () => {
+  if (studioState.workMode === "compare") {
+    const sid = studioState.activeSourceId || studioState.sources[0]?.id;
+    if (sid) selectSource(sid);
+  } else {
+    openComparisonView();
+  }
+});
+
+$("#studio-table-filter")?.addEventListener("input", (e) => {
+  studioState.tableFilter = e.target.value;
+  renderTableAndViewTree();
+});
+
+$("#btn-studio-add-source")?.addEventListener("click", () => {
+  if (!state.activeProject) return toast("请先选择一个项目");
+  const card = $("#studio-add-source-card");
+  card.hidden = !card.hidden;
+  if (!card.hidden) applyAddSourcePreset(studioState.addPreset);
+});
+$("#btn-studio-close-add")?.addEventListener("click", () => { $("#studio-add-source-card").hidden = true; });
+$("#btn-studio-save-source")?.addEventListener("click", saveManualSource);
+document.querySelectorAll("[data-src-preset]").forEach((btn) => {
+  btn.addEventListener("click", () => applyAddSourcePreset(btn.dataset.srcPreset));
+});
+
+function rerunCurrent() {
+  if (studioState.workMode === "compare") {
+    openComparisonView();
+  } else if (studioState.workMode === "schema") {
+    inspectCurrentSource(false).then(() => renderSchemaView());
+  } else if (studioState.workMode === "sql") {
+    runStudioSql();
+  } else if (studioState.activeItemType === "table" && studioState.activeTable) {
+    runTableBrowse(studioState.activeTable, 1);
+  } else if (studioState.activeItemType === "view" && studioState.activeViewId) {
+    runStudioView(studioState.activeViewId);
+  } else {
+    loadStudioOverview();
+  }
+}
+
+$("#btn-studio-refresh")?.addEventListener("click", rerunCurrent);
+$("#studio-search")?.addEventListener("input", () => {
+  syncToolbarControls();
+  clearTimeout(studioState.searchTimer);
+  studioState.searchTimer = setTimeout(() => {
+    if (studioState.workMode === "data") rerunCurrent();
+  }, 260);
+});
+$("#studio-search")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    clearTimeout(studioState.searchTimer);
+    rerunCurrent();
+  }
+});
+$("#btn-studio-search-clear")?.addEventListener("click", () => {
+  $("#studio-search").value = "";
+  syncToolbarControls();
+  rerunCurrent();
+});
+
+$("#studio-limit-select")?.addEventListener("change", (e) => {
+  studioState.limit = Number(e.target.value) || 50;
+  if (studioState.activeTable) runTableBrowse(studioState.activeTable, 1);
+});
+$("#btn-studio-prev")?.addEventListener("click", () => {
+  if (studioState.page > 1 && studioState.activeTable) runTableBrowse(studioState.activeTable, studioState.page - 1);
+});
+$("#btn-studio-next")?.addEventListener("click", () => {
+  if (studioState.activeTable) runTableBrowse(studioState.activeTable, studioState.page + 1);
+});
+
+$("#btn-studio-run-sql")?.addEventListener("click", runStudioSql);
+$("#btn-studio-clear-sql")?.addEventListener("click", () => {
+  $("#studio-sql-input").value = "";
+  const errBox = $("#studio-sql-error");
+  if (errBox) errBox.hidden = true;
+  $("#studio-sql-input").focus();
+});
+$("#studio-sql-input")?.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") runStudioSql();
+});
+
+$("#btn-studio-export-csv")?.addEventListener("click", () => { closeTopMenus(); exportCurrentRows("csv"); });
+$("#btn-studio-export-json")?.addEventListener("click", () => { closeTopMenus(); exportCurrentRows("json"); });
+$("#btn-studio-open-d1-edit")?.addEventListener("click", () => { closeTopMenus(); switchTab("d1"); });
+
+function restoreDataToolbarHeading() {
+  const src = getActiveSource();
+  const res = studioState.lastResult;
+  if (studioState.activeItemType === "table" && studioState.activeTable) {
+    const tblMeta = src?.tables?.find((t) => t.name === studioState.activeTable);
+    const labelPart = tblMeta?.label && tblMeta.label !== studioState.activeTable ? `${tblMeta.label} · ` : "";
+    const sortPart = studioState.sortCol ? ` · 按 ${studioState.sortCol} ${studioState.sortDir === "ASC" ? "↑" : "↓"}` : "";
+    $("#studio-active-name").textContent = studioState.activeTable;
+    $("#studio-meta").textContent = res
+      ? `${labelPart}${fmtNum(res.total)} 行 · ${res.duration_ms} ms${sortPart}`
+      : (src?.status_text || "");
+  } else if (studioState.activeItemType === "view" && studioState.activeViewId) {
+    const viewCfg = src?.views?.find((v) => v.id === studioState.activeViewId);
+    $("#studio-active-name").textContent = viewCfg?.title || studioState.activeViewId;
+    $("#studio-meta").textContent = res ? `${fmtNum(res.total_returned)} 条 · ${res.duration_ms} ms` : "";
+  }
+}
+
+document.querySelectorAll("[data-work-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const mode = btn.dataset.workMode;
+    studioState.workMode = mode;
+    syncToolbarControls();
+    updatePager();
+    if (mode === "schema") {
+      renderSchemaView();
+    } else if (mode === "sql") {
+      $("#studio-active-name").textContent = studioState.activeTable ? `只读 SQL · ${studioState.activeTable}` : "只读 SQL 查询";
+      $("#studio-meta").textContent = "Ctrl+Enter 执行 · 仅允许 SELECT / WITH";
+      if (!$("#studio-sql-input").value.trim() && studioState.activeTable) {
+        $("#studio-sql-input").value = `SELECT * FROM "${studioState.activeTable}" LIMIT 50;`;
+      }
+      renderDataResult(studioState.lastResult);
+      requestAnimationFrame(() => $("#studio-sql-input")?.focus());
+    } else {
+      restoreDataToolbarHeading();
+      if (!studioState.lastResult && studioState.activeTable) {
+        runTableBrowse(studioState.activeTable, studioState.page || 1);
+      } else {
+        renderDataResult(studioState.lastResult);
+      }
+    }
+  });
+});
+
+document.querySelectorAll("[data-studio-layout]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    studioState.layout = btn.dataset.studioLayout;
+    studioState.userLockedLayout = true;
+    syncToolbarControls();
+    renderDataResult(studioState.lastResult);
+  });
+});
+
+$("#btn-studio-close-inspector")?.addEventListener("click", () => {
+  $("#studio-inspector").hidden = true;
+  studioState.inspectedRowIndex = -1;
+  document.querySelectorAll(".db-data-table tbody tr.selected").forEach((r) => r.classList.remove("selected"));
+});
+$("#btn-studio-row-prev")?.addEventListener("click", () => selectTableRow(studioState.inspectedRowIndex - 1));
+$("#btn-studio-row-next")?.addEventListener("click", () => selectTableRow(studioState.inspectedRowIndex + 1));
+$("#btn-studio-copy-row")?.addEventListener("click", () => {
+  if (studioState.inspectedRow) copyText(JSON.stringify(studioState.inspectedRow, null, 2), "整行 JSON");
+});
+document.querySelectorAll("[data-inspector-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    studioState.inspectorMode = btn.dataset.inspectorMode;
+    applyInspectorMode();
+  });
+});
+
+/* Command Palette Events */
+$("#btn-cmdk-open")?.addEventListener("click", openCmdK);
+$("#cmdk-overlay")?.addEventListener("click", (e) => {
+  if (e.target === $("#cmdk-overlay")) closeCmdK();
+});
+$("#cmdk-input")?.addEventListener("input", (e) => {
+  cmdkState.activeIndex = 0;
+  cmdkState.items = buildCmdKItems(e.target.value);
+  renderCmdK();
+});
+$("#cmdk-input")?.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    if (cmdkState.items.length) {
+      cmdkState.activeIndex = (cmdkState.activeIndex + 1) % cmdkState.items.length;
+      renderCmdK();
+    }
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    if (cmdkState.items.length) {
+      cmdkState.activeIndex = (cmdkState.activeIndex - 1 + cmdkState.items.length) % cmdkState.items.length;
+      renderCmdK();
+    }
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    const target = cmdkState.items[cmdkState.activeIndex];
+    if (target) {
+      closeCmdK();
+      target.run();
+    }
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    closeCmdK();
+  }
+});
+
+/* Global Keyboard Shortcuts: Ctrl+K, Inspector ↑/↓, Esc */
+window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    if ($("#cmdk-overlay")?.hidden) openCmdK();
+    else closeCmdK();
+    return;
+  }
+  if (e.key === "Escape") {
+    if (!$("#cmdk-overlay")?.hidden) { closeCmdK(); return; }
+    if (!$("#studio-add-source-card")?.hidden) { $("#studio-add-source-card").hidden = true; return; }
+    if (!$("#studio-inspector")?.hidden) { $("#btn-studio-close-inspector")?.click(); return; }
+  }
+  const tag = (document.activeElement?.tagName || "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (!$("#studio-inspector")?.hidden && studioState.inspectedRowIndex >= 0) {
+    if (e.key === "ArrowDown" || e.key === "j") {
+      e.preventDefault();
+      selectTableRow(studioState.inspectedRowIndex + 1);
+    } else if (e.key === "ArrowUp" || e.key === "k") {
+      e.preventDefault();
+      selectTableRow(studioState.inspectedRowIndex - 1);
+    }
+  }
+});
+
+$("#studio-autorefresh")?.addEventListener("change", (e) => {
+  clearInterval(studioState.timer);
+  studioState.timer = null;
+  if (e.target.checked) {
+    studioState.timer = setInterval(() => {
+      if (document.body.dataset.mode === "studio") rerunCurrent();
+    }, 15000);
+    toast("已开启 15 秒自动刷新");
+  }
+});
+
+$("#btn-studio-patrol")?.addEventListener("click", async () => {
+  closeTopMenus();
+  if (!state.activeProject) return toast("请先选择一个项目");
+  toast("正在巡检…");
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(state.activeProject.id)}/patrol`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    $("#studio-patrol-text").textContent = res.message;
+    $("#studio-patrol-banner").hidden = false;
+    toast(res.status === "ok" ? "巡检通过" : `发现 ${res.alerts.length} 项提醒`);
+  } catch (err) {
+    toast(`巡检失败：${err.message}`);
+  }
+});
+$("#btn-studio-close-patrol")?.addEventListener("click", () => { $("#studio-patrol-banner").hidden = true; });
+
+$("#btn-studio-mcp")?.addEventListener("click", async () => {
+  closeTopMenus();
+  const snippet = JSON.stringify(
+    {
+      mcpServers: {
+        "cf-cockpit": {
+          command: "node",
+          args: ["G:/AICODE/202611_nicePro/apps/cockpit/bin/cf-cockpit-mcp.mjs"],
+          env: { CF_COCKPIT_URL: location.origin },
+        },
+      },
+    },
+    null,
+    2
+  );
+  copyText(snippet, " MCP Server 配置");
+});
+
+document.addEventListener("click", (e) => {
+  document.querySelectorAll("details.more-menu[open]").forEach((d) => {
+    if (!d.contains(e.target)) d.open = false;
+  });
+});
+
+initSidebarResize();

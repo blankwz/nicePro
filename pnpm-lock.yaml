@@ -131,6 +131,9 @@ importers:
       '@nicepro/app-prompts':
         specifier: workspace:*
         version: link:../../applications/prompts
+      '@nicepro/cockpit':
+        specifier: workspace:*
+        version: link:../cockpit
       '@nicepro/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -155,6 +158,24 @@ importers:
       '@nicepro/storage-filesystem':
         specifier: workspace:*
         version: link:../../packages/storage-filesystem
+      hono:
+        specifier: ^4.7.4
+        version: 4.13.23
+
+  apps/cockpit:
+    dependencies:
+      '@hono/node-server':
+        specifier: ^1.13.8
+        version: 1.19.19(hono@4.13.23)
+      '@nicepro/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@nicepro/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@nicepro/provider-factory':
+        specifier: workspace:*
+        version: link:../../packages/provider-factory
       hono:
         specifier: ^4.7.4
         version: 4.13.23

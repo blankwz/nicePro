@@ -33,6 +33,7 @@ import { appManifest as inventoryManifest } from "@nicepro/app-inventory";
 import { appManifest as promptsManifest } from "@nicepro/app-prompts";
 import { loadDeployConfigFile, startNiceProServer } from "./serve.js";
 import { generateTypedClientSource, scaffoldAppPack } from "./init.js";
+import { startCockpitServer } from "@nicepro/cockpit";
 
 export * from "./serve.js";
 export * from "./init.js";
@@ -1233,6 +1234,42 @@ export async function runCliAsync(argv: readonly string[], deps: CliAsyncDeps = 
         exitCode: 1,
         output: {
           command: "backup",
+          ok: false,
+          error: redactString(err instanceof Error ? err.message : String(err)),
+        },
+      };
+    }
+  }
+
+  // `nicepro cockpit [--port 8788]`
+  if (cmd === "cockpit") {
+    const portRaw = getFlagValue(argv, "--port");
+    let port: number | undefined;
+    if (portRaw !== undefined) {
+      port = Number.parseInt(portRaw, 10);
+      if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+        return {
+          exitCode: 2,
+          output: { command: "cockpit", error: `--port must be 1..65535, got "${portRaw}"` },
+        };
+      }
+    }
+    try {
+      const running = await startCockpitServer(port !== undefined ? { port } : {});
+      await new Promise<void>((resolve) => {
+        const shutdown = async () => {
+          await running.close().catch(() => undefined);
+          resolve();
+        };
+        process.once("SIGINT", () => void shutdown());
+        process.once("SIGTERM", () => void shutdown());
+      });
+      return { exitCode: 0, output: { command: "cockpit", ok: true, stopped: true } };
+    } catch (err) {
+      return {
+        exitCode: 1,
+        output: {
+          command: "cockpit",
           ok: false,
           error: redactString(err instanceof Error ? err.message : String(err)),
         },

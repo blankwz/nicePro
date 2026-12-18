@@ -16,3 +16,5 @@ coverage/
 tmp/
 .tmp/
 .lesson-gate/
+apps/cockpit/data/
+apps/cockpit/backups/

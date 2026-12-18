@@ -20,6 +20,7 @@
     "@nicepro/app-hamsternest": "workspace:*",
     "@nicepro/app-inventory": "workspace:*",
     "@nicepro/app-prompts": "workspace:*",
+    "@nicepro/cockpit": "workspace:*",
     "@nicepro/config": "workspace:*",
     "@nicepro/console": "workspace:*",
     "@nicepro/core": "workspace:*",
